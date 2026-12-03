@@ -33,6 +33,7 @@ import { diagramFrame } from './frame.js';
 import { ensureGrid } from './autoLayout.js';
 import { gridMetaAttrs, nodeCellAttrs } from '../svg/gridMeta.js';
 import { declaredNesting, nestingPads } from '../svg/gridGroups.js';
+import { wordTable } from '../wordTable.js';
 
 type Data = BlockDataMap['felogic'];
 type Group = NonNullable<Data['groups']>[number];
@@ -152,13 +153,13 @@ function feEdge(kind: string | undefined): FeEdgeStyle {
 }
 
 // Kinds that render with the shared shape language instead of a module card.
-const SHAPE_REMAP: Record<string, string> = {
+const SHAPE_REMAP: Record<string, string> = wordTable({
   bus: 'queue',
   backend: 'external',
   api: 'external',
   thirdparty: 'external',
   egress: 'external',
-};
+});
 const SHAPED_KINDS = new Set(['db', 'store', 'database', 'queue', 'broker', 'cache', 'redis', 'external']);
 
 const FE_NAME_LH = 15;
@@ -291,15 +292,8 @@ function layoutFelogic(data: Data, tag: string): { html: string; geometry: Geome
   // inert attrs mirroring the layout constants plus each node's effective cell.
   const gridMeta = gridMetaAttrs({ quick, cols, rows, cellW, cellH, gapX, gapY, padX, padTop });
   let s =
-    `<svg viewBox="0 0 ${width} ${height}" role="img"${gridMeta}><title>Module graph</title>` +
-    // The network-call head in `link` — local, since the shared defs carry
-    // only the muted / accent / negative heads.
-    `<defs><marker id="feLink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M0,0 L10,5 L0,10 z" fill="var(--link)"/></marker>` +
-    // `implements` carries the UML hollow triangle (the same relation as in
-    // `uml`), so it never reads like a `reads` edge.
-    `<marker id="feTri" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,1 L13,7 L1,13 z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/></marker></defs>`;
+    // The network-call head (`feLink`) and the `implements` triangle (`feTri`) are in the shared defs (svg/defs.ts).
+    `<svg viewBox="0 0 ${width} ${height}" role="img"${gridMeta}><title>Module graph</title>`;
 
   // A group's panel rect (nesting insets applied), its tab side and the box
   // its eyebrow tab covers.

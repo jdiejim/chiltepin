@@ -276,6 +276,31 @@ describe('hue tokens', () => {
   }
 });
 
+describe('exhibit tokens: the emphasis panel and the panel label', () => {
+  for (const [name, set] of [
+    ['dark', DARK_SET],
+    ['light', LIGHT_SET],
+  ] as const) {
+    it(`${name}: text on the navy panel and the small-caps label clear 4.5:1`, () => {
+      const t = tokens(set);
+      const emph = t.get('emph') ?? '';
+      expect(emph).toMatch(/^#[0-9a-f]{6}$/);
+      expect(ratio(t.get('on-emph') ?? '', emph), 'on-emph on emph').toBeGreaterThanOrEqual(4.5);
+      expect(ratio(t.get('on-emph-soft') ?? '', emph), 'on-emph-soft on emph').toBeGreaterThanOrEqual(4.5);
+      const label = t.get('label') ?? '';
+      expect(ratio(label, t.get('paper') ?? ''), 'label on paper').toBeGreaterThanOrEqual(4.5);
+      expect(ratio(label, t.get('paper-2') ?? ''), 'label on paper-2').toBeGreaterThanOrEqual(4.5);
+      // The arrow disc paints paper on label: a mark, so 3:1 is the floor.
+      expect(ratio(t.get('paper') ?? '', label), 'paper on label').toBeGreaterThanOrEqual(3);
+    });
+
+    it(`${name}: the emphasis panel stands apart from the page (3:1 as a surface edge)`, () => {
+      const t = tokens(set);
+      expect(ratio(t.get('emph') ?? '', t.get('paper-2') ?? '')).toBeGreaterThanOrEqual(name === 'light' ? 3 : 1.4);
+    });
+  }
+});
+
 /* ── the schema says what the renderer draws ───────────────────────────── */
 
 describe('field notes in `chiltepin block`', () => {

@@ -152,7 +152,10 @@ function measureReader(args: ReaderArgs): ReaderBlock[] {
     // Fit, as the reader sees it.
     const stage = sec.querySelector('.diagram-stage');
     // An inline icon in text (`.ic`, from `:name:`) is a glyph, not the drawing.
-    const svg = stage?.querySelector(':scope > svg') ?? sec.querySelector('svg[viewBox]:not(.ic)');
+    // An exhibit is an HTML board: its icons are glyphs too, and only a block
+    // drawn inside one of its panels has a staged drawing to measure.
+    const board = sec.querySelector('.ex') !== null;
+    const svg = stage?.querySelector(':scope > svg') ?? (board ? null : sec.querySelector('svg[viewBox]:not(.ic)'));
     const vb = svg instanceof SVGSVGElement ? svg.viewBox.baseVal : null;
     const width = vb !== null && vb.width > 0 ? vb.width : undefined;
     const shown = svg?.getBoundingClientRect().width ?? 0;

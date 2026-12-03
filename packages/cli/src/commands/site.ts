@@ -55,6 +55,7 @@ import {
   schemeMarkup,
   type ColorScheme,
 } from 'chiltepin-render';
+import { pageCollisions } from './conventions.js';
 import { guardRender } from './renderGuard.js';
 
 /** A loaded document ready for site rendering. */
@@ -356,14 +357,21 @@ function collectImages(
   return html.replace(IMG_RE, (whole, open: string, raw: string, close: string) => {
     const src = raw.replace(/&amp;/g, '&');
     if (src === '' || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('#')) return whole;
-    const clean = src.split(/[?#]/)[0] ?? src;
+    let clean = src.split(/[?#]/)[0] ?? src;
+    try {
+      clean = decodeURIComponent(clean); // `my%20pic.png` names the file `my pic.png`
+    } catch {
+      /* not percent-encoded: the name is as written */
+    }
     const from = normalizePosix(`${fileDir}/${clean}`);
     if (from === undefined) return whole;
     const inDocs = docsRoot === '' || from.startsWith(`${docsRoot}/`);
     const to = inDocs ? (docsRoot === '' ? from : from.slice(docsRoot.length + 1)) : `assets/files/${from}`;
     assets.set(to, from);
     if (inDocs) return whole;
-    return `${open}${escapeHtml(rootPrefix(d.slug) + to)}${close}`;
+    // `to` is a file name now, so each segment is encoded again for the URL.
+    const url = to.split('/').map(encodeURIComponent).join('/');
+    return `${open}${escapeHtml(rootPrefix(d.slug) + url)}${close}`;
   });
 }
 
@@ -895,6 +903,19 @@ function failedParts(d: SiteDoc, message: string): DocumentParts {
   };
 }
 
+/**
+ * Keeps the documents whose output paths are free, in order. A document that
+ * needs a taken path (`docs/index.md`, or `foo.slides.md` beside `foo.md`)
+ * gets an `E_PAGE_COLLISION` error that names both sources, and is not built
+ * (see `pageCollisions`).
+ */
+function withUniquePaths(docs: readonly SiteDoc[], diagnostics: Diagnostic[]): SiteDoc[] {
+  const collisions = pageCollisions(docs);
+  diagnostics.push(...collisions);
+  const left = new Set(collisions.map((c) => c.file));
+  return docs.filter((d) => !left.has(d.file));
+}
+
 /** One entry of `search.json`: a page and its headings. */
 interface SearchEntry {
   /** Page path from the site root (`guides/api.html`). */
@@ -916,11 +937,18 @@ interface SearchEntry {
  * A renderer that throws is contained: that document gets a placeholder page
  * and an `E_RENDER` diagnostic naming the block, and every other document
  * still builds.
+ *
+ * Two pages never share an output path: a document that needs a taken path
+ * (`docs/index.md` needs the site index's `index.html`) is left out, with an
+ * `E_PAGE_COLLISION` diagnostic that names both sources (see `withUniquePaths`).
  */
-export function buildSite(docs: readonly SiteDoc[], opts: SiteOptions = {}): SiteResult {
+export function buildSite(allDocs: readonly SiteDoc[], opts: SiteOptions = {}): SiteResult {
   const diagnostics: Diagnostic[] = [];
   // Schema, then links: a dangling link is a 404 on the built site.
-  for (const d of docs) diagnostics.push(...validateDocument(d.doc, d.file), ...lintLocalLinks(d.doc, d.file));
+  for (const d of allDocs) diagnostics.push(...validateDocument(d.doc, d.file), ...lintLocalLinks(d.doc, d.file));
+  // One output path, one page. A document whose page or deck path is taken is
+  // reported and left out, so it never replaces another page in silence.
+  const docs = withUniquePaths(allDocs, diagnostics);
   const resolved = resolveRefs(docs.map((d) => ({ doc: d.doc, file: d.file })));
   diagnostics.push(...resolved.diagnostics);
 

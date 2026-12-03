@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 import { ICON_NAMES } from '../icons.js';
+import { own } from '../own.js';
 import type { BlockType } from '../types.js';
 
 /* ── numeric field builders ─────────────────────────────────────────────────
@@ -91,6 +92,50 @@ function nameList(names: Iterable<string>): string {
   return all.length > 8 ? `${all.slice(0, 8).join(', ')}, … (${all.length} in all)` : all.join(', ');
 }
 
+/* ── legend categories ──────────────────────────────────────────────────────
+ * Hue is category (DESIGN.md › Two channels). A block that colours its marks
+ * by category (an exhibit's cards, a gantt's bars) declares each category
+ * once in `legend`, and a mark names one with `cat`, so every colour on the
+ * page has its words in the legend. Both blocks share these words.
+ */
+
+/** The category hues a legend entry may name. */
+const CATEGORY_HUES = ['blue', 'green', 'amber', 'violet', 'teal', 'rose'] as const;
+/** How a category draws its marks. */
+const CATEGORY_STYLES = ['tint', 'bar', 'outline', 'dashed', 'dark'] as const;
+
+/**
+ * Registers a block's `legend` (a duplicate name is an issue) and returns
+ * the check for one `cat`: it must name an entry by its `id` or its
+ * `label`, in any case.
+ */
+function legendCategories(
+  legend: ReadonlyArray<{ readonly id?: string | undefined; readonly label: string }> | undefined,
+  issue: (path: Array<string | number>, message: string) => void,
+): (cat: string | undefined, path: Array<string | number>) => void {
+  const cats = new Map<string, string>();
+  (legend ?? []).forEach((c, i) => {
+    for (const name of [c.id, c.label]) {
+      if (name === undefined) continue;
+      const key = name.toLowerCase();
+      if (cats.has(key) && cats.get(key) !== String(i)) {
+        issue(['legend', i, c.id === name ? 'id' : 'label'], `legend entry "${name}" is declared twice — give every category its own id`);
+      }
+      cats.set(key, String(i));
+    }
+  });
+  const names = (legend ?? []).map((c) => c.id ?? c.label);
+  return (cat, path) => {
+    if (cat === undefined || cats.has(cat.toLowerCase())) return;
+    issue(
+      path,
+      names.length === 0
+        ? `cat "${cat}" names no legend entry — declare the category in \`legend\` (label, hue)`
+        : `cat "${cat}" names no legend entry — use one of: ${nameList(names)}`,
+    );
+  };
+}
+
 // ─── meta ───────────────────────────────────────────────────────────────────
 /** The document statuses the cover can show, in lifecycle order. */
 export const META_STATUSES = [
@@ -117,8 +162,10 @@ export const metaSchema = z
     owners: z.array(z.string()).optional(),
     reviewers: z.array(z.string()).optional(),
     updated: z.string().optional(),
-    // YAML reads `version: 1.2` as a number; the cover prints it as written.
-    version: z.union([z.string(), num]).optional(),
+    // YAML reads `version: 1.0` as the number 1. A string field takes the
+    // author's spelling instead (see `normalize.ts` › `coerce`), so the cover
+    // prints `1.0` as written.
+    version: z.string().optional(),
   })
   .strict();
 
@@ -147,7 +194,13 @@ const tableColumnSchema = z.union([
     .object({
       label: z.string(),
       align: z.enum(['l', 'c', 'r']).optional(),
-      highlight: z.boolean().optional(),
+      highlight: z
+        .boolean()
+        .optional()
+        .describe(
+          'tints the whole column and sets its head in the label colour: the one column the argument rests on. ' +
+            'Highlight one column at most; a cell `highlight` (the accent) still shows inside it.',
+        ),
       type: z
         .enum(TABLE_COLUMN_TYPES)
         .optional()
@@ -867,14 +920,49 @@ export const journeySchema = z
   .strict();
 
 // ─── gantt ──────────────────────────────────────────────────────────────────
+// Period columns, one row per task. A row `{ label: Name, group: true }`
+// heads a workstream. Bars take a category from `legend` with `cat` (hue is
+// category, as in an exhibit). `bands` shade period ranges across every row,
+// `milestones` flag a date, and `now` marks the present. Every position counts
+// periods from 0: `start: 5` is the left edge of the sixth period, `at: 5.5`
+// its middle.
+const GANTT_CAT_NOTE =
+  'names a `legend` entry, by its `id` or its `label`. The bar takes that category\'s look, and the legend draws its swatch. Hue is category: never colour one bar on its own.';
+const GANTT_STYLE_NOTE =
+  'how the category draws its bars: tint (a hue fill, the default) · bar (a solid hue bar) · outline · dashed (planned, tailored, or not agreed yet) · dark (a solid navy bar: a review, a gate).';
+/** A position on the period axis: 0 is the left edge of the first period. */
+const periodPos = num.min(0, 'periods count from 0 — the left edge of the first period is 0');
+const ganttCategorySchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    label: z.string(),
+    hue: z.enum(CATEGORY_HUES).optional(),
+    style: z.enum(CATEGORY_STYLES).optional().describe(GANTT_STYLE_NOTE),
+  })
+  .strict();
 const ganttTaskSchema = z
   .object({
     label: z.string(),
     start: num.optional(),
     span: num.optional(),
     kind: z.enum(['done', 'active', 'current', 'milestone']).optional(),
+    cat: z.string().min(1).optional().describe(GANTT_CAT_NOTE),
+    note: z.string().optional().describe('a short line set after the bar ("gateway, guards, repo").'),
+    group: z
+      .boolean()
+      .optional()
+      .describe('a workstream head: the row `{ label: Data platform, group: true }` spans the chart and starts a section. It draws no bar.'),
   })
   .strict();
+const ganttBandSchema = z
+  .object({
+    start: periodPos,
+    span: num.positive('a band covers more than 0 periods').optional(),
+    label: z.string(),
+  })
+  .strict();
+const ganttMilestoneSchema = z.object({ at: periodPos, label: z.string() }).strict();
+const ganttNowSchema = z.union([periodPos, z.object({ at: periodPos, label: z.string() }).strict()]);
 export const ganttSchema = z
   .object({
     title: z.string().optional(),
@@ -882,8 +970,61 @@ export const ganttSchema = z
     lede: z.string().optional(),
     periods: z.array(z.string()).optional(),
     tasks: z.array(ganttTaskSchema).optional(),
+    legend: z.array(ganttCategorySchema).min(1).optional(),
+    bands: z
+      .array(ganttBandSchema)
+      .optional()
+      .describe('shaded period ranges across every row: a freeze, a holiday, a launch window. `start` and `span` count periods like a task; `label` sits at the top of the band and in the legend.'),
+    milestones: z
+      .array(ganttMilestoneSchema)
+      .optional()
+      .describe('a flag: a line down the chart at `at` (a period position), with its `label` at the top ("Pilot opens to two teams").'),
+    now: ganttNowSchema
+      .optional()
+      .describe('the present: a line and a "Today" pill at this period position. `{ at, label }` names the pill ("Week 3").'),
   })
-  .strict();
+  .strict()
+  // What the renderer cannot draw honestly: a group head with a bar, a bar
+  // category that names no legend entry, a category on a bar whose `kind`
+  // already sets its look, and a bar or a mark past the last period.
+  .superRefine((val, ctx) => {
+    const issue = (path: Array<string | number>, message: string): void => {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    };
+    const checkCat = legendCategories(val.legend, issue);
+    (val.tasks ?? []).forEach((t, i) => {
+      if (t.group === true) {
+        const bar = (['start', 'span', 'kind', 'cat', 'note'] as const).filter((k) => t[k] !== undefined);
+        if (bar.length > 0) {
+          issue(['tasks', i, bar[0] as string], `a group row heads a workstream and draws no bar — move ${bar.join(', ')} to a task under it`);
+        }
+        return;
+      }
+      checkCat(t.cat, ['tasks', i, 'cat']);
+      if (t.cat !== undefined && (t.kind === 'done' || t.kind === 'milestone')) {
+        issue(['tasks', i, 'kind'], `kind: ${t.kind} sets the bar's own look — give the task \`cat\` or \`kind\`, not both`);
+      }
+    });
+    const periods = val.periods?.length ?? 0;
+    if (periods === 0) return;
+    const past = (at: number, path: Array<string | number>): void => {
+      if (at > periods) issue(path, `${String(at)} is past the last period — the ${String(periods)} periods end at ${String(periods)}`);
+    };
+    // A bar outside the periods draws off the chart: the reader sees an empty
+    // row, or a bar that seems to end at the last period.
+    (val.tasks ?? []).forEach((t, i) => {
+      if (t.group === true || t.start === undefined) return;
+      if (t.start < 0) issue(['tasks', i, 'start'], `${String(t.start)} is before the first period — periods count from 0`);
+      else if (t.start >= periods) issue(['tasks', i, 'start'], `the bar starts past the last period — periods count from 0, so the last one starts at ${String(periods - 1)}`);
+      else past(t.start + (t.span ?? 1), ['tasks', i, t.span === undefined ? 'start' : 'span']);
+    });
+    (val.bands ?? []).forEach((b, i) => {
+      if (b.start >= periods) issue(['bands', i, 'start'], `the band starts past the last period — periods count from 0, so the last one starts at ${String(periods - 1)}`);
+      else past(b.start + (b.span ?? 1), ['bands', i, 'span']);
+    });
+    (val.milestones ?? []).forEach((m, i) => past(m.at, ['milestones', i, 'at']));
+    if (val.now !== undefined) past(typeof val.now === 'number' ? val.now : val.now.at, typeof val.now === 'number' ? ['now'] : ['now', 'at']);
+  });
 
 // ─── graph (node-link) ──────────────────────────────────────────────────────
 // `state` colours a node for algorithm walkthroughs (BFS/DFS/Dijkstra visit
@@ -1655,7 +1796,7 @@ export const gallerySchema = z
     val.items.forEach((it, i) => {
       const b = it.block;
       if (b === undefined) return;
-      const sub = (blockSchemas as Record<string, z.ZodTypeAny>)[b.type];
+      const sub = own(blockSchemas as Record<string, z.ZodTypeAny>, b.type);
       if (sub === undefined) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -1686,6 +1827,36 @@ export const gallerySchema = z
 // default 100). The former `waterfall` and `funnel` types are
 // permanent aliases for `chart` with the matching `kind`; `stages` is the
 // funnel-era legacy synonym for `items`.
+/** The fields that carry a chart's data or its scale (every other field is chrome: title, lede, unit). */
+const CHART_DATA_FIELDS = [
+  'labels', 'series', 'items', 'stages', 'points', 'guides', 'xLabel', 'yLabel', 'budget', 'max', 'min',
+  'values', 'bins', 'mean', 'sd', 'markers', 'boxes', 'bullets',
+] as const;
+
+/**
+ * What each chart kind reads (`reads`), and the field groups of which one
+ * must hold data for it to draw anything (`needs`). Mirrors `renderChart`.
+ */
+const CHART_KINDS: Readonly<Record<string, { readonly reads: readonly string[]; readonly needs: ReadonlyArray<readonly string[]> }>> = {
+  bar: { reads: ['labels', 'series', 'max'], needs: [['series']] },
+  stacked: { reads: ['labels', 'series', 'max'], needs: [['series']] },
+  line: { reads: ['labels', 'series', 'max'], needs: [['series']] },
+  area: { reads: ['labels', 'series', 'max'], needs: [['series']] },
+  scatter: { reads: ['labels', 'series', 'points', 'guides', 'xLabel', 'yLabel', 'max'], needs: [['points'], ['series']] },
+  radar: { reads: ['labels', 'series', 'max'], needs: [['labels', 'series']] },
+  dumbbell: { reads: ['labels', 'series', 'min', 'max'], needs: [['labels', 'series']] },
+  donut: { reads: ['items'], needs: [['items']] },
+  pie: { reads: ['items'], needs: [['items']] },
+  gauge: { reads: ['items', 'max'], needs: [['items']] },
+  waterfall: { reads: ['items', 'budget'], needs: [['items']] },
+  funnel: { reads: ['items', 'stages'], needs: [['items'], ['stages']] },
+  pareto: { reads: ['items', 'max'], needs: [['items']] },
+  histogram: { reads: ['values', 'bins', 'labels', 'series', 'max'], needs: [['values'], ['labels', 'series']] },
+  bell: { reads: ['values', 'bins', 'mean', 'sd', 'markers'], needs: [['values'], ['mean', 'sd']] },
+  boxplot: { reads: ['boxes'], needs: [['boxes']] },
+  bullet: { reads: ['bullets', 'max'], needs: [['bullets']] },
+};
+
 const chartSeriesSchema = z
   .object({
     label: z.string(),
@@ -1797,17 +1968,80 @@ export const chartSchema = z
     // `kind: bullet` takes one bar per row: value vs target inside ranges.
     bullets: z.array(chartBulletSchema).optional(),
   })
-  .strict();
+  .strict()
+  // Each kind draws from its own fields. Data in a field the kind does not
+  // read draws nothing — a `kind: bar` given `items` used to render an empty
+  // frame and pass the check. Both cases are schema errors, with the fields
+  // the kind reads.
+  .superRefine((val, ctx) => {
+    const kind = val.kind ?? 'bar';
+    const rule = CHART_KINDS[kind];
+    if (rule === undefined) return;
+    const given = (CHART_DATA_FIELDS as readonly string[]).filter(
+      (f) => (val as Record<string, unknown>)[f] !== undefined,
+    );
+    for (const f of given) {
+      if (rule.reads.includes(f)) continue;
+      const home = Object.entries(CHART_KINDS)
+        .filter(([, r]) => r.needs.some((group) => group.includes(f)))
+        .map(([k]) => k);
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [f],
+        message:
+          `kind: ${kind} does not read \`${f}\` — it reads ${rule.reads.map((r) => `\`${r}\``).join(', ')}` +
+          (home.length > 0 ? `; \`${f}\` belongs to kind: ${home.slice(0, 4).join(' / ')}` : ''),
+      });
+    }
+    const filled = (f: string): boolean => {
+      const v = (val as Record<string, unknown>)[f];
+      return Array.isArray(v) ? v.length > 0 : v !== undefined;
+    };
+    if (!rule.needs.some((group) => group.every(filled))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['kind'],
+        message: `kind: ${kind} has nothing to draw — give it ${rule.needs.map((g) => g.map((f) => `\`${f}\``).join(' + ')).join(', or ')}`,
+      });
+    }
+  });
 
 // ─── figure (an image with a caption) ───────────────────────────────────────
+// `callouts` put numbered badges on the image, at a point given in percent
+// of its width and height, and a key explains each number. The figure draws
+// both from the one list, so a badge and its key line cannot drift apart.
+/** A point on the image, in percent of its width or height. */
+const imagePercent = num.min(0, 'a callout sits on the image: 0 to 100 percent').max(100, 'a callout sits on the image: 0 to 100 percent');
+const figureCalloutSchema = z
+  .object({
+    x: imagePercent.describe('percent of the image width, from the left edge.'),
+    y: imagePercent.describe('percent of the image height, from the top edge.'),
+    title: z.string(),
+    body: z.string().optional(),
+  })
+  .strict();
 export const figureSchema = z
   .object({
     src: z.string(),
     alt: z.string().optional(),
     caption: z.string().optional(),
     width: num.optional(),
+    callouts: z
+      .array(figureCalloutSchema)
+      .min(1)
+      .optional()
+      .describe('numbered badges on the image (1, 2, 3 in list order), each explained in the key: "where on the screen is each part?".'),
+    key: z
+      .enum(['side', 'below'])
+      .optional()
+      .describe('where the key of the callouts sits: side (beside the image, the default) or below. On a narrow screen it always sits below.'),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.key !== undefined && val.callouts === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['key'], message: '`key` places the key of the `callouts` — this figure has none' });
+    }
+  });
 
 // ─── steps (a numbered how-to / runbook stepper) ────────────────────────────
 const stepItemSchema = z
@@ -3728,6 +3962,305 @@ export const roadmapSchema = z
   })
   .strict();
 
+// ─── exhibit (a composed slide: panels on a grid) ───────────────────────────
+// One exhibit is the body of one consulting slide: panels on a grid, each
+// holding ONE primitive (cards, a matrix of rows, phase columns, a hub, text,
+// a list, or any other block), joined by arrow panels and brackets, with the
+// furniture around them (a status tag, a legend, a takeaway bar, a source
+// line). Hue is category: a card names its category with `cat`, and every
+// category is declared once in `legend`, so the legend explains each colour.
+// Panels nest one level: a panel may hold `panels` (a dashed boundary, say),
+// and those panels hold content, never more panels.
+
+/** The category hues an exhibit legend entry may name. */
+export const EXHIBIT_HUES = CATEGORY_HUES;
+/** How a category draws its cards. */
+export const EXHIBIT_CAT_STYLES = CATEGORY_STYLES;
+/** The panel keys that hold its one main content. */
+export const EXHIBIT_CONTENT_KEYS = ['cards', 'rows', 'columns', 'hub', 'text', 'list', 'block', 'panels'] as const;
+
+const EXHIBIT_CAT_NOTE =
+  'names a `legend` entry, by its `id` or its `label`. The card takes that category\'s hue (tint, outline and kicker colour), and the legend draws its swatch. Hue is category: never colour one card on its own.';
+const EXHIBIT_CARD_TONE_NOTE =
+  'plain (default) · dark: the navy emphasis card · dashed: optional, future, or plug-in · ghost: no outline, quiet ("shared as is") · focus: the one answer the slide claims, drawn in the accent. Spend `focus` once per exhibit.';
+const EXHIBIT_PANEL_TONE_NOTE =
+  'bare (default): no box, just the eyebrow and the content · plain: a bordered card · tint: a soft fill · dark: the navy banner · dashed: a boundary around optional or outside parts · bar: a thin full-width strip (a guard, a gate, a "ways of working" line).';
+const EXHIBIT_LAYOUT_NOTE =
+  'how `cards` lay out: stack (one column, the default) · row (one row) · grid (`cols` columns) · chain (one row joined by arrows; a card\'s `output` sits in an aligned row under it).';
+const EXHIBIT_BRACKET_NOTE =
+  'draws a rail on that side of a stack of `cards` (or of `rows`): one tick into every item and a stem across the gap to the neighbour panel. Use it to say "all of these feed that one" (hub and spoke, core to apps).';
+const EXHIBIT_ARROW_NOTE =
+  'makes the panel a connector: an arrow in its own narrow track (`auto` in `cols`). It turns downward when the grid stacks on a phone. An arrow panel holds nothing else.';
+const EXHIBIT_COLS_NOTE =
+  'the column template. A number is that many equal columns; a list is one weight per column, and `auto` is a narrow track for an arrow panel (`[5, auto, 7]`). Omitted: one row, one column per panel.';
+
+const exhibitIconSchema = z.string().describe(ICON_NOTE);
+const exhibitCatSchema = z.string().min(1).describe(EXHIBIT_CAT_NOTE);
+const exhibitChipSchema = z.union([
+  z.string(),
+  z
+    .object({
+      text: z.string(),
+      cat: exhibitCatSchema.optional(),
+      icon: exhibitIconSchema.optional(),
+    })
+    .strict(),
+]);
+const exhibitCategorySchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    label: z.string(),
+    hue: z.enum(EXHIBIT_HUES).optional(),
+    style: z
+      .enum(EXHIBIT_CAT_STYLES)
+      .optional()
+      .describe('how the category draws its cards: tint (a hue fill, the default with a hue) · bar (a hue bar on the edge) · outline · dashed (plug-in, optional) · dark (navy).'),
+    mark: z
+      .enum(['ai'])
+      .optional()
+      .describe('ai puts the sparkle on every card of the category: the part where a model reasons.'),
+  })
+  .strict();
+const exhibitOutputSchema = z.union([
+  z.string(),
+  z
+    .object({
+      label: z.string().optional(),
+      title: z.string().optional(),
+      body: z.string().optional(),
+    })
+    .strict(),
+]);
+const exhibitCardSchema = z
+  .object({
+    title: z.string(),
+    kicker: z.string().optional(),
+    body: z.string().optional(),
+    icon: exhibitIconSchema.optional(),
+    num: z.union([z.string(), num]).optional().describe('a large index set above the title ("01").'),
+    badge: drawCount(1, 99).optional().describe('a small circled step number.'),
+    cat: exhibitCatSchema.optional(),
+    tone: z.enum(['plain', 'dark', 'dashed', 'ghost', 'focus']).optional().describe(EXHIBIT_CARD_TONE_NOTE),
+    chips: z.array(exhibitChipSchema).optional(),
+    quote: z.union([z.string(), z.array(z.string())]).optional().describe('what a user asks, one line per quote, set in italics.'),
+    output: exhibitOutputSchema.optional().describe('what the step produces. In a `chain` it sits in an aligned row under the card.'),
+    sections: z
+      .array(z.object({ label: z.string(), text: z.string() }).strict())
+      .optional()
+      .describe('labelled body sections ("What it means", "How we handle it"). With `tone: dark` the head is dark and the sections sit in a box below.'),
+    w: gridSpan.optional(),
+    h: gridSpan.optional(),
+  })
+  .strict();
+const exhibitCellSchema = z.union([z.string(), exhibitCardSchema]);
+const exhibitRowSchema = z
+  .object({
+    label: z.string(),
+    sub: z.string().optional(),
+    body: z.string().optional(),
+    kicker: z.string().optional(),
+    cat: exhibitCatSchema.optional(),
+    tone: z.enum(['plain', 'dark', 'dashed', 'ghost', 'focus']).optional(),
+    cells: z.array(exhibitCellSchema).optional(),
+  })
+  .strict();
+const exhibitHeadCellSchema = z.union([
+  z.string(),
+  z.object({ text: z.string(), sub: z.string().optional(), w: gridSpan.optional() }).strict(),
+]);
+const exhibitSideSchema = z
+  .object({
+    head: z.string().optional(),
+    items: z
+      .array(
+        z
+          .object({
+            title: z.string(),
+            body: z.string().optional(),
+            h: gridSpan.optional().describe('how many rows this side note spans (default 1).'),
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+const exhibitColumnSchema = z
+  .object({
+    title: z.string(),
+    kicker: z.string().optional(),
+    sub: z.string().optional(),
+    tone: z.enum(['plain', 'dark', 'tint', 'dashed']).optional(),
+    cards: z.array(exhibitCardSchema).optional(),
+    foot: z.string().optional().describe('one checked line at the bottom of the column ("demo at sprint end").'),
+  })
+  .strict();
+const exhibitHubSchema = z
+  .object({
+    title: z.string(),
+    kicker: z.string().optional(),
+    sub: z.string().optional(),
+    lines: z.array(z.string()).optional(),
+  })
+  .strict();
+const exhibitColsSchema = z
+  .union([drawCount(1, 12), z.array(z.union([num.positive('a column weight is above 0'), z.literal('auto')])).min(1).max(12)])
+  .describe(EXHIBIT_COLS_NOTE);
+const exhibitPanelFields = {
+  id: z.string().optional(),
+  col: gridCoord.optional(),
+  row: gridCoord.optional(),
+  w: z.union([gridSpan, z.literal('full')]).optional(),
+  h: gridSpan.optional(),
+  eyebrow: z.string().optional(),
+  tone: z.enum(['bare', 'plain', 'tint', 'dark', 'dashed', 'bar']).optional().describe(EXHIBIT_PANEL_TONE_NOTE),
+  icon: exhibitIconSchema.optional(),
+  kicker: z.string().optional(),
+  title: z.string().optional(),
+  sub: z.string().optional(),
+  align: z.enum(['start', 'center', 'end']).optional(),
+  upright: z
+    .boolean()
+    .optional()
+    .describe('stands a `bar` panel on end: its label runs bottom to top, like a guard that spans a whole column of steps.'),
+  cards: z.array(exhibitCardSchema).min(1).optional(),
+  layout: z.enum(['stack', 'row', 'grid', 'chain']).optional().describe(EXHIBIT_LAYOUT_NOTE),
+  cols: exhibitColsSchema.optional(),
+  rows: z.array(exhibitRowSchema).min(1).optional(),
+  corner: z.string().optional(),
+  head: z.array(exhibitHeadCellSchema).optional(),
+  side: exhibitSideSchema.optional(),
+  labels: z.enum(['text', 'pill']).optional(),
+  columns: z.array(exhibitColumnSchema).min(1).optional(),
+  hub: exhibitHubSchema.optional(),
+  text: z.string().optional(),
+  list: z.array(z.string()).min(1).optional(),
+  // A nested block, `{ type: chart, ...chart data }`, validated below against
+  // its own schema (the gallery cell does the same).
+  block: z.object({ type: z.string() }).passthrough().optional(),
+  chips: z.array(exhibitChipSchema).min(1).optional(),
+  note: z.string().optional(),
+  bracket: z.enum(['left', 'right']).optional().describe(EXHIBIT_BRACKET_NOTE),
+  arrow: z.enum(['right', 'left', 'down', 'up']).optional().describe(EXHIBIT_ARROW_NOTE),
+};
+const exhibitInnerPanelSchema = z.object(exhibitPanelFields).strict();
+const exhibitPanelSchema = z
+  .object({ ...exhibitPanelFields, panels: z.array(exhibitInnerPanelSchema).min(1).optional() })
+  .strict();
+
+/** The number of grid columns a `cols` value declares (one per panel when omitted). */
+export function exhibitColumnCount(cols: number | ReadonlyArray<number | 'auto'> | undefined, panels: number): number {
+  if (cols === undefined) return Math.max(panels, 1);
+  return typeof cols === 'number' ? cols : cols.length;
+}
+
+type ExhibitPanelData = z.infer<typeof exhibitPanelSchema>;
+
+export const exhibitSchema = z
+  .object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    lede: z.string().optional(),
+    tag: z.string().optional().describe('the status tag in the top corner ("Non-exhaustive · internal draft").'),
+    cols: exhibitColsSchema.optional(),
+    legend: z.array(exhibitCategorySchema).min(1).optional(),
+    panels: z.array(exhibitPanelSchema).min(1),
+    takeaway: z.string().optional().describe('the so-what bar under the panels: one sentence the reader keeps.'),
+    source: z.string().optional().describe('the footnote line: abbreviations, then the source.'),
+  })
+  .strict()
+  // Cross-field rules zod cannot say in the shape: one main content per
+  // panel, keys that only mean something beside one content, every `cat`
+  // naming a legend entry, spans inside the grid, and nested blocks checked
+  // by their own schema.
+  .superRefine((val, ctx) => {
+    const issue = (path: Array<string | number>, message: string): void => {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    };
+    const checkCat = legendCategories(val.legend, issue);
+    const checkCard = (card: unknown, path: Array<string | number>): void => {
+      if (typeof card !== 'object' || card === null) return;
+      const c = card as { cat?: string; chips?: unknown[] };
+      checkCat(c.cat, [...path, 'cat']);
+      (c.chips ?? []).forEach((chip, k) => {
+        if (typeof chip === 'object' && chip !== null) checkCat((chip as { cat?: string }).cat, [...path, 'chips', k, 'cat']);
+      });
+    };
+    const checkPanel = (p: ExhibitPanelData | z.infer<typeof exhibitInnerPanelSchema>, path: Array<string | number>, ncols: number): void => {
+      const present = EXHIBIT_CONTENT_KEYS.filter((k) => (p as Record<string, unknown>)[k] !== undefined);
+      if (present.length > 1) {
+        issue([...path, present[1] as string], `a panel holds one content, and this one has ${present.join(' and ')} — split it into ${present.length} panels`);
+      }
+      const main = present[0];
+      if (p.arrow !== undefined) {
+        const extra = [...present, ...(['chips', 'note', 'title', 'kicker', 'eyebrow'] as const).filter((k) => p[k] !== undefined)];
+        if (extra.length > 0) issue([...path, 'arrow'], `an arrow panel is only a connector — move ${extra.join(', ')} to its own panel`);
+      } else if (main === undefined && p.chips === undefined && p.title === undefined && p.kicker === undefined && p.note === undefined) {
+        issue(path, 'the panel is empty — give it a content (cards, rows, columns, hub, text, list, block, panels), chips, or a title');
+      }
+      if (p.layout !== undefined && main !== 'cards') issue([...path, 'layout'], '`layout` arranges `cards` — this panel has no cards');
+      if (p.cols !== undefined && main !== 'cards' && main !== 'panels') {
+        issue([...path, 'cols'], '`cols` sets the columns of `cards` (with `layout: grid`) or of nested `panels`');
+      }
+      for (const k of ['corner', 'head', 'side', 'labels'] as const) {
+        if (p[k] !== undefined && main !== 'rows') issue([...path, k], `\`${k}\` belongs to a matrix — it needs \`rows\``);
+      }
+      // A side note annotates the rows beside it. Notes that span more rows
+      // than the matrix has annotate nothing: they fall under the matrix.
+      if (p.side !== undefined && p.rows !== undefined) {
+        const spanned = p.side.items.reduce((n, it) => n + (it.h ?? 1), 0);
+        if (spanned > p.rows.length) {
+          issue([...path, 'side', 'items'], `the side notes span ${String(spanned)} rows, but the matrix has ${String(p.rows.length)} — remove a note, or give one a smaller \`h\``);
+        }
+      }
+      if (p.upright === true && p.tone !== 'bar') issue([...path, 'upright'], '`upright` stands a `tone: bar` panel on end — set `tone: bar`');
+      if (p.bracket !== undefined) {
+        const stacked = (main === 'cards' && (p.layout ?? 'stack') === 'stack') || main === 'rows';
+        if (!stacked) issue([...path, 'bracket'], 'a bracket joins a stack — it needs `cards` in a stack, or `rows`');
+      }
+      const w = p.w === 'full' ? ncols : p.w;
+      if (p.col !== undefined && p.col > ncols) issue([...path, 'col'], `col ${p.col} is past the ${ncols} columns of the grid — widen \`cols\``);
+      if (w !== undefined && w > ncols) issue([...path, 'w'], `w ${w} is wider than the ${ncols} columns of the grid`);
+      else if (w !== undefined && p.col !== undefined && p.col + w - 1 > ncols) {
+        issue([...path, 'w'], `col ${p.col} with w ${w} runs past the ${ncols} columns of the grid`);
+      }
+      (p.cards ?? []).forEach((c, k) => checkCard(c, [...path, 'cards', k]));
+      (p.chips ?? []).forEach((chip, k) => {
+        if (typeof chip === 'object') checkCat(chip.cat, [...path, 'chips', k, 'cat']);
+      });
+      (p.rows ?? []).forEach((r, k) => {
+        checkCat(r.cat, [...path, 'rows', k, 'cat']);
+        (r.cells ?? []).forEach((cell, m) => checkCard(cell, [...path, 'rows', k, 'cells', m]));
+      });
+      (p.columns ?? []).forEach((col, k) => (col.cards ?? []).forEach((c, m) => checkCard(c, [...path, 'columns', k, 'cards', m])));
+      const b = p.block;
+      if (b !== undefined) {
+        if (b.type === 'exhibit' || b.type === 'meta') {
+          issue([...path, 'block', 'type'], `an exhibit panel cannot hold a \`${b.type}\` block — use nested \`panels\` instead`);
+        } else {
+          const sub = own(blockSchemas as Record<string, z.ZodTypeAny>, b.type);
+          if (sub === undefined) {
+            issue([...path, 'block', 'type'], `Unknown block type "${b.type}"`);
+          } else {
+            const data: Record<string, unknown> = { ...b };
+            delete data.type;
+            const res = sub.safeParse(data);
+            if (!res.success) {
+              for (const iss of res.error.issues) ctx.addIssue({ ...iss, path: [...path, 'block', ...iss.path] });
+            }
+          }
+        }
+      }
+    };
+    const top = exhibitColumnCount(val.cols, val.panels.length);
+    val.panels.forEach((p, i) => {
+      checkPanel(p, ['panels', i], top);
+      if (p.panels !== undefined) {
+        const inner = exhibitColumnCount(p.cols, p.panels.length);
+        p.panels.forEach((q, k) => checkPanel(q, ['panels', i, 'panels', k], inner));
+      }
+    });
+  });
+
 /**
  * The schema map. `as const satisfies Record<BlockType, ...>` enforces that
  * every {@link BlockType} has an entry — omitting one is a compile error.
@@ -3840,6 +4373,7 @@ export const blockSchemas = {
   threatmodel: threatmodelSchema,
   chevrons: chevronsSchema,
   roadmap: roadmapSchema,
+  exhibit: exhibitSchema,
 } as const satisfies Record<BlockType, z.ZodTypeAny>;
 
 /** Per-block data types, derived from the schemas above. */

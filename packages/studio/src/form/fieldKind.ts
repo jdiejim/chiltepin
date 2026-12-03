@@ -13,7 +13,7 @@
  */
 
 import type { FieldNode } from 'chiltepin-core';
-import { KNOWN_LOGIC_KINDS, KNOWN_NODE_KINDS } from 'chiltepin-render';
+import { KNOWN_LOGIC_KINDS, KNOWN_NODE_KINDS, safeColor } from 'chiltepin-render';
 import type { PathSeg } from '../direct/paths.js';
 import { unionSimpleControl } from './union.js';
 
@@ -46,6 +46,23 @@ const ACCENT_OPTIONS = ['navy', 'blue', 'teal', 'green', 'amber', 'purple', 'red
 const COLOR_NAME_RE = /^(color|fill|stroke|accent)$/i;
 /** Color fields by VALUE — anything already holding a hex color. */
 const COLOR_VALUE_RE = /^#[0-9a-f]{3,8}$/i;
+
+/**
+ * What a typed color commits. A color field is a free string to the schema:
+ * a hex, but also a HUE NAME (`blue|green|amber|violet|teal|rose` — what a
+ * group's `color` documents) or any CSS color the renderer accepts.
+ *
+ * - `''` → `{ ok: true, value: '' }` (the caller unsets an optional field);
+ * - a hex → lower-cased;
+ * - anything else the renderer's `safeColor` passes → kept as typed;
+ * - the rest (quotes, `url(…)`, markup) → `{ ok: false }`.
+ */
+export function colorCommitValue(input: string): { readonly ok: true; readonly value: string } | { readonly ok: false } {
+  const v = input.trim();
+  if (v === '') return { ok: true, value: '' };
+  if (COLOR_VALUE_RE.test(v)) return { ok: true, value: v.toLowerCase() };
+  return safeColor(v, '') === '' ? { ok: false } : { ok: true, value: v };
+}
 
 /**
  * Blocks whose free-string node `kind` uses the shared architecture palette.
@@ -367,9 +384,17 @@ function isMicroScalar(node: FieldNode, value?: unknown): boolean {
 }
 
 /**
+ * Where a part SITS, not what it IS: grid coordinates and spans. The node
+ * schemas list these before the name (`id, col, row, w, label, …`).
+ */
+const LAYOUT_FIELD_RE = /^(col|row|lane|cols|rows|w|h|x|y|layer|span)$/;
+
+/**
  * Picks the fields a micro-editor popover shows for an object item: the first
- * `cap` scalar fields of the primary partition. `hidden` counts everything
- * else (deferred to the full editor).
+ * `cap` scalar fields of the primary partition, CONTENT before layout — a
+ * pinned node (`col` / `row` set, as every node placed on the canvas is)
+ * leads with its name and kind, and its coordinates fill what is left of the
+ * cap. `hidden` counts everything else (deferred to the full editor).
  *
  * @param ensure - A field name that MUST be visible when it exists and is
  *   scalar (a caller wants it focused — e.g. `summary` from the step-
@@ -383,7 +408,11 @@ export function microVisibleFields(
 ): { readonly visible: readonly FieldSpec[]; readonly hidden: number } {
   const rec = asRecord(value) ?? {};
   const { primary } = partitionFields(fields, value);
-  let visible = primary.filter((f) => isMicroScalar(f.node, rec[f.name])).slice(0, cap);
+  const scalars = primary.filter((f) => isMicroScalar(f.node, rec[f.name]));
+  let visible = [
+    ...scalars.filter((f) => !LAYOUT_FIELD_RE.test(f.name)),
+    ...scalars.filter((f) => LAYOUT_FIELD_RE.test(f.name)),
+  ].slice(0, cap);
   if (ensure !== undefined && !visible.some((f) => f.name === ensure)) {
     const extra = fields.find((f) => f.name === ensure && isMicroScalar(f.node, rec[f.name]));
     if (extra !== undefined) visible = [...visible, extra];

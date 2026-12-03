@@ -42,8 +42,10 @@
  */
 
 import { stringify as stringifyYaml } from 'yaml';
-import type { BlockType } from '../types.js';
+import { BLOCK_TYPE_SET, type BlockType } from '../types.js';
+import { own } from '../own.js';
 import { fieldNamesAt, stringOnlyAt } from './schema-walk.js';
+import type { ScalarSource } from '../yaml.js';
 
 /** Arrow head: `from -> to`, longest arrow first so `-->` never parses as `-` + `->`. */
 const ARROW_RE = /^(\S+?)\s*(-x->|-->|->)\s*(\S+)$/;
@@ -95,14 +97,18 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 /**
  * Splits `s` on its FIRST `:` into a head and an optional trimmed label. A
  * label in one pair of matching quotes loses them: a whole terse line quoted
- * for YAML (`'a -> b: "yes"'`) reads the same as the mapping form.
+ * for YAML (`'a -> b: "yes"'`) reads the same as the mapping form. The pair
+ * must wrap the whole label: `"A" or "B"` starts and ends with a quote, but
+ * the two belong to different words, so it stays as written.
  */
 function splitLabel(s: string): { readonly head: string; readonly label?: string } {
   const i = s.indexOf(':');
   if (i === -1) return { head: s.trim() };
   let label = s.slice(i + 1).trim();
   const q = label[0];
-  if (label.length >= 2 && (q === '"' || q === "'") && label.endsWith(q)) label = label.slice(1, -1).trim();
+  if (label.length >= 2 && (q === '"' || q === "'") && label.endsWith(q) && !label.slice(1, -1).includes(q)) {
+    label = label.slice(1, -1).trim();
+  }
   return { head: s.slice(0, i).trim(), ...(label.length > 0 ? { label } : {}) };
 }
 
@@ -247,7 +253,7 @@ function messageToString(v: Record<string, unknown>): string | undefined {
   const to = str(v['to']);
   if (from === undefined || to === undefined || !onlyKeys(v, MESSAGE_KEYS)) return undefined;
   const kind = v['kind'];
-  const arrow = kind === undefined ? '->' : ARROW_FOR_MESSAGE[String(kind)];
+  const arrow = kind === undefined ? '->' : own(ARROW_FOR_MESSAGE, String(kind));
   if (arrow === undefined) return undefined; // sync / async / note have no arrow
   if (v['activate'] === true && v['deactivate'] === true) return undefined;
   const sign = v['activate'] === true ? '+' : v['deactivate'] === true ? '-' : '';
@@ -263,7 +269,7 @@ function edgeToString(v: Record<string, unknown>): string | undefined {
   if (from === undefined || to === undefined) return undefined;
   if (!onlyKeys(v, ['from', 'to', 'label', 'kind'])) return undefined;
   const kind = v['kind'];
-  const arrow = kind === undefined ? '->' : ARROW_FOR_EDGE[String(kind)];
+  const arrow = kind === undefined ? '->' : own(ARROW_FOR_EDGE, String(kind));
   if (arrow === undefined) return undefined;
   return withLabel(`${from} ${arrow} ${to}`, v['label']);
 }
@@ -337,7 +343,7 @@ const relationGrammar: Grammar = {
       if (ident !== undefined) return undefined; // `->` says nothing about it
       op = '->';
     } else {
-      const base = CARD_OPS[String(card)];
+      const base = own(CARD_OPS, String(card));
       if (base === undefined) return undefined;
       if (ident === true) return undefined; // `--` leaves `identifying` unset
       op = ident === false ? base.replace('--', '..') : base;
@@ -951,10 +957,12 @@ const krGrammar: Grammar = {
     const parts = dotParts(rest);
     const last = parts[parts.length - 1];
     const raw = last !== undefined && /^\d+(\.\d+)?%?$/.test(last) ? Number(last.replace('%', '')) : undefined;
-    if (raw === undefined) return s; // progress is required — schema explains
+    if (raw === undefined || last === undefined) return s; // progress is required — schema explains
     // The schema's `progress` is a 0-1 fraction; the terse form reads as a
-    // percentage (`· 60` or `· 60%`), so anything above 1 divides by 100.
-    const progress = raw > 1 ? raw / 100 : raw;
+    // percentage (`· 60` or `· 60%`), so anything above 1 divides by 100. A
+    // value with a `%` is a percentage whatever its size: `· 1%` is 0.01,
+    // while a bare `· 1` stays the fraction 1 (done).
+    const progress = last.endsWith('%') || raw > 1 ? raw / 100 : raw;
     return {
       kr: parts.slice(0, -1).join(' · '),
       progress,
@@ -983,6 +991,8 @@ const krGrammar: Grammar = {
  * both work). The description follows ` — `.
  */
 const EVENT_FIELD_KEYS = ['name', 'type', 'required', 'desc', 'example'];
+/** The colon that closes the first token (the field name) of an event field line. */
+const EVENT_NAME_COLON = /^([^\s:]+):/;
 const eventFieldGrammar: Grammar = {
   expand: (s: string): unknown => {
     let head = s.trim();
@@ -992,9 +1002,10 @@ const eventFieldGrammar: Grammar = {
       desc = head.slice(dash + 3).trim();
       head = head.slice(0, dash);
     }
-    // The single-pair rescue reconstructs `'order_id: uuid required'` — treat
-    // the first ':' of the head as a space (the desc keeps its colons).
-    const tokens = head.replace(':', ' ').split(/\s+/).filter((t) => t.length > 0);
+    // The single-pair rescue reconstructs `'order_id: uuid required'` — the
+    // colon that closes the NAME is a separator. It is the only colon the
+    // grammar may touch: a type carries its own (`string (HH:MM)`).
+    const tokens = head.replace(EVENT_NAME_COLON, '$1 ').split(/\s+/).filter((t) => t.length > 0);
     const name = tokens.shift();
     if (name === undefined) return s;
     let required = false;
@@ -1083,21 +1094,22 @@ const sagaStepGrammar: Grammar = {
  *
  * Anything else (real object forms, non-arrays) passes through untouched.
  */
-function expandItem(grammar: Grammar, item: unknown): unknown {
+function expandItem(grammar: Grammar, item: unknown, itemSource?: ScalarSource): unknown {
   if (typeof item === 'string') return grammar.expand(item);
   if (isPlainObject(item)) {
     const entries = Object.entries(item);
     if (entries.length !== 1) return item;
     const [k, v] = entries[0] as [string, unknown];
     // `A -> B: 200` — YAML types a bare numeric/boolean label; it is still
-    // the label. Only nested structures mean "this is a real object form".
+    // the label, as the author spelled it (`2.0`, not `2`). Only nested
+    // structures mean "this is a real object form".
     const label =
       typeof v === 'string'
         ? v
         : v === null
           ? ''
           : typeof v === 'number' || typeof v === 'boolean'
-            ? String(v)
+            ? (itemSource?.([k]) ?? String(v))
             : undefined;
     // A key with whitespace can never be a real field name, so a single-pair
     // map whose key carries spaces is a terse line that YAML split at its
@@ -1114,12 +1126,14 @@ function mapArrayField(
   data: Record<string, unknown>,
   key: string,
   grammar: Grammar,
+  /** Source spelling, with paths relative to `data`. */
+  source?: ScalarSource,
 ): Record<string, unknown> {
   const arr = data[key];
   if (!Array.isArray(arr)) return data;
   let changed = false;
-  const next = arr.map((item) => {
-    const out = expandItem(grammar, item);
+  const next = arr.map((item, i) => {
+    const out = expandItem(grammar, item, source && ((p) => source([key, i, ...p])));
     if (out !== item) changed = true;
     return out;
   });
@@ -1231,7 +1245,8 @@ function fieldKey(path: ReadonlyArray<string | number>): string {
 
 /** The grammar for the list at `path` in a `kind` block, if it has one. */
 function grammarFor(kind: BlockType, path: ReadonlyArray<string | number>): Grammar | undefined {
-  return TERSE_FIELDS[kind]?.[fieldKey(path)];
+  const fields = TERSE_FIELDS[kind];
+  return fields === undefined ? undefined : own(fields, fieldKey(path));
 }
 
 /** Expands `data[parent][*][child]` (or `data[key]` for a one-segment key). */
@@ -1240,13 +1255,14 @@ function mapNestedField(
   parent: string,
   child: string,
   grammar: Grammar,
+  source?: ScalarSource,
 ): Record<string, unknown> {
   const arr = data[parent];
   if (!Array.isArray(arr)) return data;
   let changed = false;
-  const next = arr.map((el) => {
+  const next = arr.map((el, i) => {
     if (!isPlainObject(el)) return el;
-    const out = mapArrayField(el, child, grammar);
+    const out = mapArrayField(el, child, grammar, source && ((p) => source([parent, i, ...p])));
     if (out !== el) changed = true;
     return out;
   });
@@ -1254,7 +1270,11 @@ function mapNestedField(
 }
 
 /** Runs every terse grammar registered for `kind` over `data`. */
-function applySugar(kind: BlockType, data: Record<string, unknown>): Record<string, unknown> {
+function applySugar(
+  kind: BlockType,
+  data: Record<string, unknown>,
+  source?: ScalarSource,
+): Record<string, unknown> {
   const fields = TERSE_FIELDS[kind];
   if (fields === undefined) return data;
   let out = data;
@@ -1262,24 +1282,37 @@ function applySugar(kind: BlockType, data: Record<string, unknown>): Record<stri
     const [parent, child] = key.split('.') as [string, string | undefined];
     out =
       child === undefined
-        ? mapArrayField(out, parent, grammar)
-        : mapNestedField(out, parent, child, grammar);
+        ? mapArrayField(out, parent, grammar, source)
+        : mapNestedField(out, parent, child, grammar, source);
   }
   return out;
 }
 
-/** Recursively coerces number/boolean scalars to strings at string-only positions. */
-function coerce(kind: BlockType, value: unknown, path: ReadonlyArray<string | number>): unknown {
+/**
+ * Recursively coerces number/boolean scalars to strings at string-only
+ * positions. The string is the author's spelling when `source` knows it
+ * (`id: 01` → `"01"`, `tech: 3.10` → `"3.10"`), else `String(value)`.
+ *
+ * `source` takes the same paths as `value`: an item in object form sits at
+ * the same path in the YAML and in the data. A field that a terse line
+ * expanded into has no node at its path, and it is a string already.
+ */
+function coerce(
+  kind: BlockType,
+  value: unknown,
+  path: ReadonlyArray<string | number>,
+  source?: ScalarSource,
+): unknown {
   if (Array.isArray(value)) {
-    return value.map((v, i) => coerce(kind, v, [...path, i]));
+    return value.map((v, i) => coerce(kind, v, [...path, i], source));
   }
   if (isPlainObject(value)) {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, coerce(kind, v, [...path, k])]),
+      Object.entries(value).map(([k, v]) => [k, coerce(kind, v, [...path, k], source)]),
     );
   }
   if ((typeof value === 'number' || typeof value === 'boolean') && stringOnlyAt(kind, path)) {
-    return String(value);
+    return source?.(path) ?? String(value);
   }
   return value;
 }
@@ -1291,10 +1324,40 @@ function coerce(kind: BlockType, value: unknown, path: ReadonlyArray<string | nu
  *
  * @param kind - The block's CANONICAL type (aliases already resolved).
  * @param data - The parsed (and alias-patched) YAML body.
+ * @param source - How the body spelled its number and boolean scalars
+ *   (`parseBlockBody` returns it). Without it, a coerced scalar takes
+ *   `String(value)`, which loses `01`, `3.10`, and `1.0`.
  */
-export function normalizeBlockData(kind: BlockType, data: unknown): unknown {
+export function normalizeBlockData(kind: BlockType, data: unknown, source?: ScalarSource): unknown {
   if (!isPlainObject(data)) return data;
-  return coerce(kind, applySugar(kind, data), []);
+  const out = coerce(kind, applySugar(kind, data, source), [], source);
+  return kind === 'exhibit' ? normalizeExhibitBlocks(out, source) : out;
+}
+
+/**
+ * An exhibit panel may hold any other block (`block: { type: flow, … }`).
+ * That body takes its own type's terse forms and coercions, exactly as it
+ * would at the top level, so `edges: ["a -> b: reads"]` works in a panel too.
+ */
+function normalizeExhibitBlocks(data: unknown, source?: ScalarSource): unknown {
+  if (!isPlainObject(data) || !Array.isArray(data['panels'])) return data;
+  const panel = (p: unknown, at: ReadonlyArray<string | number>): unknown => {
+    if (!isPlainObject(p)) return p;
+    let next: Record<string, unknown> = p;
+    const b = p['block'];
+    if (isPlainObject(b) && typeof b['type'] === 'string' && BLOCK_TYPE_SET.has(b['type']) && b['type'] !== 'exhibit') {
+      const { type, ...body } = b;
+      // The nested body sits under `<panel>.block` in the YAML.
+      const nested = source && ((sub: ReadonlyArray<string | number>) => source([...at, 'block', ...sub]));
+      const norm = normalizeBlockData(type as BlockType, body, nested);
+      next = { ...next, block: { type, ...(isPlainObject(norm) ? norm : body) } };
+    }
+    if (Array.isArray(p['panels'])) {
+      next = { ...next, panels: p['panels'].map((q, k) => panel(q, [...at, 'panels', k])) };
+    }
+    return next;
+  };
+  return { ...data, panels: data['panels'].map((p, i) => panel(p, ['panels', i])) };
 }
 
 /* ── Contraction: the inverse of the sugar ──────────────────────────────────
@@ -1327,15 +1390,22 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * @param kind - The block's canonical type.
  * @param path - The path of the LIST (e.g. `['messages']`).
  * @param raw - The item as it appears in the YAML body.
+ * @param itemSource - How the item spelled its number and boolean scalars,
+ *   with paths relative to the ITEM (`scalarSourceOf(itemNode)`). Pass it
+ *   when `raw` came from a YAML node, so the result equals what the parser
+ *   produced for an item such as `{ id: 01 }`.
  */
 export function canonicalTerseItem(
   kind: BlockType,
   path: ReadonlyArray<string | number>,
   raw: unknown,
+  itemSource?: ScalarSource,
 ): unknown {
   const grammar = grammarFor(kind, path);
-  const expanded = grammar === undefined ? raw : expandItem(grammar, raw);
-  return coerce(kind, expanded, [...path, 0]);
+  const expanded = grammar === undefined ? raw : expandItem(grammar, raw, itemSource);
+  // `coerce` walks from `[...path, 0]`; the item's own paths start after it.
+  const source = itemSource && ((p: ReadonlyArray<string | number>) => itemSource(p.slice(path.length + 1)));
+  return coerce(kind, expanded, [...path, 0], source);
 }
 
 /**

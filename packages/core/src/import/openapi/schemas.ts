@@ -8,10 +8,13 @@ import { z } from 'zod';
 
 const refSchema = z.object({ $ref: z.string() }).passthrough();
 
+/** A schema `type`: one name, or the OpenAPI 3.1 list (`[string, 'null']`). */
+const typeSchema = z.union([z.string(), z.array(z.string())]);
+
 const propertySchema: z.ZodType = z.lazy(() =>
   z
     .object({
-      type: z.string().optional(),
+      type: typeSchema.optional(),
       format: z.string().optional(),
       description: z.string().optional(),
       enum: z.array(z.unknown()).optional(),
@@ -26,7 +29,7 @@ const propertySchema: z.ZodType = z.lazy(() =>
 
 const componentSchema = z
   .object({
-    type: z.string().optional(),
+    type: typeSchema.optional(),
     description: z.string().optional(),
     properties: z.record(z.string(), z.union([refSchema, propertySchema])).optional(),
     required: z.array(z.string()).optional(),
@@ -52,13 +55,16 @@ const parameterSchema = z
   })
   .passthrough();
 
+/** A parameter written inline, or a `$ref` to `components.parameters`. */
+const parameterOrRefSchema = z.union([refSchema, parameterSchema]);
+
 const operationSchema = z
   .object({
     operationId: z.string().optional(),
     summary: z.string().optional(),
     description: z.string().optional(),
     tags: z.array(z.string()).optional(),
-    parameters: z.array(parameterSchema).optional(),
+    parameters: z.array(parameterOrRefSchema).optional(),
     requestBody: z.unknown().optional(),
     responses: z.record(z.string(), responseSchema).optional(),
   })
@@ -73,7 +79,7 @@ const pathItemSchema = z
     delete: operationSchema.optional(),
     head: operationSchema.optional(),
     options: operationSchema.optional(),
-    parameters: z.array(parameterSchema).optional(),
+    parameters: z.array(parameterOrRefSchema).optional(),
   })
   .passthrough();
 

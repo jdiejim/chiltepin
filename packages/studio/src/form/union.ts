@@ -32,6 +32,17 @@ export function unionPrimitiveArms(node: UnionNode): readonly FieldNode[] {
 }
 
 /**
+ * True when the union has a SIMPLE (scalar) shape at all. A union of objects
+ * only — a sequence `messages` item is a message | frame open | else | end —
+ * has none: there is no scalar to convert an item to, and an empty string is
+ * not a valid new item. Forms must not offer the Simple ⇄ Detailed toggle
+ * for such a union, and must seed a new item as an object.
+ */
+export function unionHasSimpleForm(node: UnionNode): boolean {
+  return unionPrimitiveArms(node).length > 0;
+}
+
+/**
  * The union's object alternative, or null. Only a SINGLE object arm supports
  * the Simple ⇄ Detailed toggle — with several object arms there is no one
  * "detailed form" to show, so callers fall back to opaque handling.

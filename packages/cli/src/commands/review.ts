@@ -23,9 +23,8 @@
  * error, cut text, or text on text.
  */
 
-import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, parse as parsePath, relative, resolve } from 'node:path';
+import { dirname, join, parse as parsePath, relative, resolve } from 'node:path';
 import {
   describeBlockSchema,
   parseDocument,
@@ -36,6 +35,8 @@ import {
 } from 'chiltepin-core';
 import { GEOMETRY_TYPES, geometryReport, renderDocument, type GeometryReport } from 'chiltepin-render';
 import { loadConfig } from '../io/config.js';
+import { readDocSource } from '../io/files.js';
+import { inlineLocalImages } from '../io/images.js';
 import {
   reviewPage,
   writeContactSheet,
@@ -446,13 +447,15 @@ export async function runReview(opts: {
   const started = Date.now();
   const inputAbs = resolve(opts.cwd, opts.input);
   const file = relative(opts.cwd, inputAbs) || opts.input;
-  const source = await readFile(inputAbs, 'utf8');
+  const source = await readDocSource(inputAbs, file);
   const slug = parsePath(inputAbs).name;
   const config = await loadConfig(opts.cwd);
   const doc = parseDocument(source, slug);
 
-  // Every `check` diagnostic for this file (links resolve against the docs folder).
-  const check = await runCheck({ patterns: [inputAbs], cwd: opts.cwd, docsRoot: config.docsDir });
+  // Every `check` diagnostic for this file (links resolve against the docs
+  // folder). The file is named by path, never as a glob: a path can hold
+  // `(`, `[`, or a Windows backslash, and a glob that matches nothing checks nothing.
+  const check = await runCheck({ patterns: [], files: [inputAbs], cwd: opts.cwd, docsRoot: config.docsDir });
   const diagnostics: Diagnostic[] = check.diagnostics.filter((d) => resolve(opts.cwd, d.file) === inputAbs);
 
   let html: string;
@@ -465,7 +468,8 @@ export async function runReview(opts: {
   }
 
   const dir = opts.output !== undefined ? resolve(opts.cwd, opts.output) : join(tmpdir(), 'chiltepin-review', slug);
-  const page = await reviewPage(html, dir, {
+  // Chromium loads the page from a string, so local images go in as `data:` URIs.
+  const page = await reviewPage(await inlineLocalImages(html, dirname(inputAbs)), dir, {
     prefix: slug,
     autoInstallBrowser: true,
     ...(opts.log !== undefined ? { log: opts.log } : {}),

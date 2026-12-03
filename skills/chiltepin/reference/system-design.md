@@ -7,13 +7,18 @@ this for any architecture or design ask.
 
 "Design an X" asks (a notification system, a rate limiter, "how would you build Y
 at scale") are where templating shows worst. Every real system's document
-is shaped by *its* bottleneck. Do the design reasoning; each step emits the block
-that carries it:
+is shaped by *its* bottleneck.
+
+The eight steps below are the order you **reason** in. They are not the
+sections of the doc. Reason through all eight. Then write a section only for
+a step that found something this reader needs, and order the sections with
+`outline.md`: the answer first, the bottleneck next, the rest after. A step
+with nothing to say for this system gets no section and no block.
 
 1. **Requirements — ask, then pin them down.** Functional (what it does) and
    non-functional (scale, latency, consistency, durability). If the user gave no
    scale or constraints, **ask back** (step 1 of the loop in `SKILL.md`;
-   checklists in `intake.md`). Emit `drivers` when the requirements carry
+   the facts table in `intake.md`). Emit `drivers` when the requirements carry
    consequences — each driver a real requirement, never a platitude.
 2. **Envelope math.** Users × actions × fan-out → QPS, storage/day, peak factor.
    Emit `envelope`: the givens, one row per derivation step, and the bottom
@@ -46,7 +51,7 @@ that carries it:
    `table` of failure modes → responses, `kind: error`/`forbidden` edges on the
    diagrams, a `flow` of the degradation path.
 8. **What happens next.** The doc ends here: the open decisions with who
-   decides each (`faq`), and the follow-up work with owners (`statustable`).
+   decides each, and the follow-up work with owners (both a `statustable`).
    A `timeline` of phases comes before them only when the request has dates.
 
 **Patterns are ingredients, not the meal.** When a named pattern is load-bearing
@@ -61,7 +66,8 @@ The outline that falls out of steps 1-8 differs per system. A rate limiter's doc
 is mostly steps 4-6 with algorithmic depth (`state`, `code`). A social feed's is
 dominated by step 5 fan-out math, a payments integration by step 7 failure
 semantics. **If two of your design docs share the same section list, you skipped
-step 5.**
+step 5.** When the request asks for one part ("the write path", "the cache
+layer"), reason through the steps that part needs and write that part only.
 
 ## Architecture views — one overview, then one zoom
 

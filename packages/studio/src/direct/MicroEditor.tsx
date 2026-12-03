@@ -6,7 +6,9 @@
  *   Enter/blur, Esc closes without committing;
  * - object item → stacked compact fields (scalars/enums; nested structures
  *   defer to the full editor);
- * - array item → adds remove (🗑) and ↑/↓ reorder controls;
+ * - array item → adds remove (🗑) and ↑/↓ reorder controls — unless the host
+ *   says the item has none (`itemTools: false`: one cell of a column-aligned
+ *   row is edited in place, never removed or moved alone);
  * - opaque schema node → a scalar input when the current VALUE is scalar,
  *   otherwise a mini YAML textarea for just that subtree, with an
  *   "Edit block YAML" escape hatch.
@@ -95,7 +97,7 @@ function YamlControl({ value, onCommit }: {
   );
 }
 
-export function MicroEditor({ host, root, data, path, anchor, focusField, onClose, onMovedTo, onRemoveItem }: {
+export function MicroEditor({ host, root, data, path, anchor, focusField, itemTools = true, onClose, onMovedTo, onMoveItem, onRemoveItem }: {
   host: DirectHost;
   root: FieldNode;
   data: unknown;
@@ -103,9 +105,18 @@ export function MicroEditor({ host, root, data, path, anchor, focusField, onClos
   anchor: Rect;
   /** Object items: open with THIS field focused (forced visible) instead of the first. */
   focusField?: string | undefined;
+  /** False hides the item tools (↑/↓/🗑) for an item path. Default true. */
+  itemTools?: boolean | undefined;
   onClose: () => void;
   /** Called after the ↑/↓ reorder buttons with the item's NEW path (selection follow). */
   onMovedTo?: ((newPath: string) => void) | undefined;
+  /**
+   * Overrides the ↑/↓ reorder (compound moves — a column header takes the
+   * cell of every row with it). Returns the item's NEW path when it handled
+   * the move, `null` when the move is impossible, `undefined` to fall back to
+   * the plain reorder of `path`'s list.
+   */
+  onMoveItem?: ((delta: -1 | 1) => string | null | undefined) | undefined;
   /**
    * Overrides the remove-item action (compound deletions — a table column
    * must remove its cell from every row too). Default: delete `path`.
@@ -222,8 +233,15 @@ export function MicroEditor({ host, root, data, path, anchor, focusField, onClos
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [onClose]);
 
-  const move = (delta: number): void => {
+  const move = (delta: -1 | 1): void => {
     if (parentPath === null) return;
+    const handled = onMoveItem?.(delta);
+    if (handled !== undefined) {
+      if (handled === null) return;
+      onMovedTo?.(handled);
+      onClose();
+      return;
+    }
     const arr = asArray(valueAt(data, parentPath)).slice();
     const j = index + delta;
     if (j < 0 || j >= arr.length) return;
@@ -347,7 +365,7 @@ export function MicroEditor({ host, root, data, path, anchor, focusField, onClos
     >
       <div className="stu-dx-pop-head">
         <span className="stu-dx-pop-title">{humanizePath(path)}</span>
-        {itemPath && (
+        {itemPath && itemTools && (
           <span className="stu-dx-pop-tools">
             <button type="button" aria-label="Move up" tabIndex={-1} disabled={index <= 0} onClick={() => move(-1)}>
               ↑

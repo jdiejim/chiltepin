@@ -52,10 +52,17 @@ export interface SaveConflict {
   readonly currentSource: string;
 }
 
-/** A save either lands, or loses to a concurrent edit. */
+/**
+ * A save lands, loses to a concurrent edit, or finds its document gone.
+ *
+ * `missing` is the third case: the document this edit started from no longer
+ * exists where it was saved (the file was deleted, moved, or renamed). There
+ * is no "current source" to offer then, so it is not a {@link SaveConflict}.
+ */
 export type SaveResult =
   | { readonly ok: true; readonly hash: string; readonly mtimeMs: number }
-  | { readonly ok: false; readonly conflict: SaveConflict };
+  | { readonly ok: false; readonly conflict: SaveConflict }
+  | { readonly ok: false; readonly missing: true };
 
 /** Where documents live for this session. */
 export interface StudioBackend {

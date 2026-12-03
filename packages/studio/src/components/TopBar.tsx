@@ -14,6 +14,8 @@ import { changesSummary } from '../state/changes.js';
 import { hasServer } from '../api/client.js';
 import { exportDeckHtml, exportDocHtml, exportPdf } from '../lib/export.js';
 import { docFolder, editedAgo } from '../lib/docList.js';
+import { conflictCopy } from '../lib/conflictView.js';
+import { saveState } from '../lib/saveStatus.js';
 import { buildShareUrl, SHARE_LIMIT } from '../lib/shareLink.js';
 import { useDerived, useStudio } from '../state/store.js';
 import { CheckChip, HomeCheckChip } from './CheckChip.js';
@@ -310,7 +312,7 @@ function SaveControls(): JSX.Element {
 
   const meta =
     conflict !== null
-      ? 'conflict'
+      ? conflictCopy(conflict).status
       : saving
         ? 'saving…'
         : dirty
@@ -334,7 +336,10 @@ function SaveControls(): JSX.Element {
       >
         Save
       </button>
-      <span className="stu-savemeta">{meta}</span>
+      {/* data-state: narrow windows hide "saved …" but never unsaved / saving / conflict. */}
+      <span className="stu-savemeta" data-state={saveState({ conflict, saving, dirty })}>
+        {meta}
+      </span>
     </span>
   );
 }

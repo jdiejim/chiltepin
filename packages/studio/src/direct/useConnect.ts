@@ -16,6 +16,9 @@
  *   `editEdgeOnConnect` spec (sequence messages), the new edge is handed back so
  *   the caller selects it and opens the micro-editor on that field;
  * - drop on empty canvas → an anchored SHAPE PICKER (the kind's node kinds);
+ *   the drop cell is the FREE cell nearest the pointer (a drop in the gutter
+ *   of an occupied cell would stack two nodes), and the snap preview shows
+ *   that cell before the release;
  *   choosing one commits `newNodeOps` (node + edge, one undo step) and hands
  *   the new node's path back so the caller can select it and open the
  *   micro-editor on its label. A spec with exactly ONE node kind (graph)
@@ -39,9 +42,11 @@ import {
   cellAtPoint,
   cellBox,
   isDragGesture,
+  nearestFreeCell,
   MATERIALIZE_TOAST,
   type Box,
   type GridGeom,
+  type OccupiedCell,
   type Placement,
 } from './drag.js';
 import type { DirectHost } from './host.js';
@@ -109,6 +114,8 @@ interface Session {
   /** The diagram SVG's grid geometry + box (measured at activation; null → no grid). */
   geom: GridGeom | null;
   svgBox: Box | null;
+  /** Every node's cell and span (renderer attrs, at activation) — where a new node may NOT go. */
+  occupied: OccupiedCell[];
 }
 
 /**
@@ -232,6 +239,31 @@ export function useConnect(args: {
         return el === null ? null : relRect(el, wrap);
       });
 
+    /** The cells the nodes hold now, from the renderer's `data-col/row/w`. */
+    const measureOccupied = (count: number): OccupiedCell[] => {
+      const out: OccupiedCell[] = [];
+      for (let i = 0; i < count; i++) {
+        const el = bpEl(wrap, `${spec.nodesField}.${i}`);
+        const col = el !== null ? numAttr(el, 'data-col') : null;
+        const row = el !== null ? numAttr(el, 'data-row') : null;
+        if (el !== null && col !== null && row !== null) out.push({ col, row, w: numAttr(el, 'data-w') ?? 1 });
+      }
+      return out;
+    };
+
+    /**
+     * The cell an empty-canvas drop at this point creates its node in: the
+     * free cell nearest the pointer's cell, within one column / row of
+     * growth (no new row where rows are lanes). Null when the grid is full.
+     */
+    const dropCellAt = (s: Session, px: number, py: number): Placement | null => {
+      if (s.geom === null || s.svgBox === null) return null;
+      const raw = cellAtPoint(s.geom, px - s.svgBox.left, py - s.svgBox.top);
+      const maxRow = spec.growRows === false ? s.geom.rows : s.geom.rows + 1;
+      const cell = { col: raw.col, row: Math.min(raw.row, maxRow) };
+      return nearestFreeCell(s.occupied, cell, s.geom.cols + 1, maxRow);
+    };
+
     /** A click-armed session (pointerId −1) follows whatever pointer moves. */
     const ownsPointer = (s: Session, e: PointerEvent): boolean =>
       s.pointerId === -1 || e.pointerId === s.pointerId;
@@ -243,6 +275,7 @@ export function useConnect(args: {
       const svg = bpEl(wrap, `${spec.nodesField}.${s.fromIndex}`)?.closest('svg') ?? null;
       s.geom = svg !== null ? readGeom(svg) : null;
       s.svgBox = svg !== null ? relRect(svg, wrap) : null;
+      s.occupied = measureOccupied(s.boxes.length);
       if (spec.columnTargets === true && s.svgBox !== null) {
         // Sequence: an actor's whole column (header + lifeline) targets.
         const bottom = s.svgBox.top + s.svgBox.height;
@@ -311,10 +344,8 @@ export function useConnect(args: {
       s.targetIndex = target;
       // Off every node: preview the grid cell an empty-canvas drop would use.
       let snap: Box | null = null;
-      if (target === null && s.geom !== null && s.svgBox !== null && spec.newNode !== undefined) {
-        const raw = cellAtPoint(s.geom, px - s.svgBox.left, py - s.svgBox.top);
-        const cell =
-          spec.growRows === false ? { col: raw.col, row: Math.min(raw.row, s.geom.rows) } : raw;
+      const cell = target === null && spec.newNode !== undefined ? dropCellAt(s, px, py) : null;
+      if (cell !== null && s.geom !== null && s.svgBox !== null) {
         const cb = cellBox(s.geom, cell.col, cell.row);
         snap = {
           left: s.svgBox.left + cb.left,
@@ -388,12 +419,14 @@ export function useConnect(args: {
         cleanup(); // no grid geometry (layered block, sequence) — cancel
         return;
       }
-      const rawCell = cellAtPoint(s.geom, px - s.svgBox.left, py - s.svgBox.top);
-      // Swimlane rows are the `lanes` list — a drop can't invent a new lane.
-      const cell =
-        spec.growRows === false
-          ? { col: rawCell.col, row: Math.min(rawCell.row, s.geom.rows) }
-          : rawCell;
+      // The free cell nearest the pointer (swimlane rows are the `lanes`
+      // list — a drop can't invent a new lane). A full grid takes no node.
+      const cell = dropCellAt(s, px, py);
+      if (cell === null) {
+        h.notify?.('No free cell here — move a node first');
+        cleanup();
+        return;
+      }
       const cb = cellBox(s.geom, cell.col, cell.row);
       if (spec.nodeKinds.length === 1) {
         // One node kind (graph) — nothing to pick; create directly.
@@ -440,6 +473,7 @@ export function useConnect(args: {
         targetIndex: null,
         geom: null,
         svgBox: null,
+        occupied: [],
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -469,6 +503,7 @@ export function useConnect(args: {
         targetIndex: null,
         geom: null,
         svgBox: null,
+        occupied: [],
       };
       session.current = s;
       activate(s);

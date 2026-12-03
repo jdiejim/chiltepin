@@ -1,8 +1,10 @@
 /**
  * Transient toasts (bottom-right) and the conflict banner (top-center) shown
- * when the open doc changed on disk under unsaved local edits.
+ * when the open doc changed on disk under unsaved local edits — or left the
+ * disk altogether. The banner's words come from `lib/conflictView.ts`.
  */
 
+import { conflictCopy } from '../lib/conflictView.js';
 import { useStudio } from '../state/store.js';
 
 export function Toasts(): JSX.Element | null {
@@ -45,18 +47,19 @@ export function ConflictBanner(): JSX.Element | null {
   const conflict = useStudio((s) => s.conflict);
   const resolve = useStudio((s) => s.resolveConflict);
   if (conflict === null) return null;
+  const copy = conflictCopy(conflict);
   return (
-    <div className="stu-conflict" role="alertdialog" aria-label="File changed on disk">
+    <div className="stu-conflict" role="alertdialog" aria-label={copy.label}>
       <div className="stu-conflict-msg">
-        <strong>This file changed on disk.</strong>
-        <span>Your unsaved edits overlap with the change.</span>
+        <strong>{copy.title}</strong>
+        <span>{copy.detail}</span>
       </div>
       <div className="stu-conflict-actions">
         <button type="button" className="stu-btn" onClick={() => resolve('theirs')}>
-          Reload theirs
+          {copy.theirs}
         </button>
         <button type="button" className="stu-btn stu-btn-primary" onClick={() => resolve('mine')}>
-          Keep mine
+          {copy.mine}
         </button>
       </div>
     </div>

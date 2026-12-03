@@ -38,6 +38,9 @@ Semantic roles. Renderers name the role (`var(--ink)`), never the value.
 | `hue-teal` | messaging family (queue, topic, stream) | `#76bfba` (8.5:1) | `#296966` (5.4:1) |
 | `hue-rose` | people family (client, user, human) | `#e39cc6` (8.4:1) | `#9e3f74` (5.2:1) |
 | `hue-<name>-tint` | the family's node fill and group panel; opaque (hue over paper), so a node still hides the lines beneath it | `#242935` · `#242c2c` · `#2c2926` · `#282835` · `#212b30` · `#2e2731` | `#e5e9ea` · `#e6eae2` · `#ece8df` · `#eae7eb` · `#e4e9e5` · `#efe6e7` |
+| `emph` · `on-emph` · `on-emph-soft` | the navy emphasis panel of an exhibit (a banner, a dark card, the hub) and the text on it; in dark it lifts above the page, so it stays the strongest panel | `#2c3a5c` · `#f3f1ea` · `#c3cbe0` | `#1c2640` · `#f7f6f2` · `#b9c2d6` |
+| `label` | the small-caps panel label of an exhibit (eyebrows, kickers, the arrow disc), a gantt milestone flag, a figure callout badge, the head of a highlighted table column | `#a8b4ee` | `#3a4aa0` |
+| `label-tint` | the opaque wash of a highlighted table column; `ink`, `muted` and `label` clear 4.5:1 on it | `#22273a` | `#e6e8f3` |
 
 Each hue clears 4.5:1 as small text on `paper`, `paper-2`, and its own tint,
 in both sets; `ink` and `muted` clear 4.5:1 on every tint.
@@ -254,6 +257,76 @@ apart:
 - **fill**: the family tint · `paper` (neutral) · `paper-2` (neutral store, inactive) · `accent-tint` / `negative-tint`;
 - **an eyebrow chip** inside the node: `SVC`, `DB`, `CACHE`, `QUEUE`, `CLIENT`, `AGENT`, `TOOL`, `EXT`, …
 
+## Exhibits — the composed slide
+
+An `exhibit` (`blocks/exhibit.ts`, `exhibitCss.ts`) is the one block that
+does not sit in the figure frame. It is a board of its own: a `paper-2`
+panel holding panels on a CSS grid, each with one primitive. Its marks
+follow the same two channels:
+
+- **Hue is category.** A card's hue comes only from its `cat`, a category
+  the author declares once in `legend` (`hue`, and a `style`: tint, bar,
+  outline, dashed, dark). The legend draws a swatch per category, so every
+  colour on the board has its words. A category with no hue draws neutral.
+- **Accent is focus.** `tone: focus` on one card: the accent outline, the
+  accent tint, and the accent rule over a numbered card. Author-marked.
+- **Emphasis is navy.** `emph` is the second deliberate dark surface beside
+  code: the banner, the dark card, the hub. One per board carries the
+  point; a row of dark column heads is a header style.
+- **Dash is optional.** A dashed card or panel is a plug-in slot, a later
+  item, or a boundary.
+- Panel eyebrows and kickers are sans small caps in `label`. Card titles
+  are 13px 650; bodies 11.5px `muted`.
+
+Connectors are CSS, never routed: an arrow panel is a circled arrow in an
+`auto` grid track; a bracket is a rail (a tick per item, the rail from the
+first item's centre to the last one's, a stem across the gap, a junction
+dot); a chain puts a chevron between cards. All of them draw in
+`rule-solid`.
+
+On a narrow screen (a container query at 620px) the board stacks: one
+column, arrows turned down, chains and matrices stacked, rails dropped, so
+nothing shrinks to unreadable type. In a deck the board never stacks: it
+lays out at the stage width, the fitter tries a few widths and keeps the one
+that fills the stage at the largest scale, and the board's status tag moves
+to the slide header. Slide action titles are set in `--font-serif`
+(Georgia, a system face) and scale with the slide.
+
+## Slide shapes on existing blocks
+
+Three consulting shapes draw with the blocks a doc already has. They
+spend colour by the same two channels.
+
+- **A schedule (`gantt`).** A `group: true` row is a workstream head
+  (sans small caps, `ink`, a `rule` line above). Bars take a category's
+  look from `legend` with `cat`, the exhibit's words: `tint` (the hue
+  tint, a hue outline), `bar` (solid hue), `outline`, `dashed` (planned
+  or not agreed), `dark` (`emph` with an `ink` edge). The work happening
+  now (`kind: active`) still takes the accent, and keeps its category's
+  dash. A band is a `rule` wash under every row, with its label at the top
+  and in the legend. A milestone is a `label` line with its words; `now`
+  is an `ink` line under an `ink` pill. Band labels, flags and the pill
+  sit in lanes under the period heads: marks that would overlap, or a
+  line that would cross a label, go to the next lane. Every line runs
+  under the bars. A `note` sits after its bar, or before it at the right
+  edge, and is cut with its full text kept only when neither side holds
+  it. A bar draws to scale: half a period is half a column, with a 4px
+  floor. A bar that runs past either end of the periods stops inside the
+  plot with an outward chevron in its own stroke (the mark the gauge and
+  the dumbbell use), and the legend says "runs past the chart"; a bar is
+  never drawn off the chart. A lone category still gets its legend entry.
+- **A deciding column (`table`).** `highlight` on a column paints the
+  `label-tint` wash down the whole column, the head included, and sets the
+  head in `label`. It is emphasis, not the answer: a highlighted cell (the
+  accent) still shows inside it, and the bars of a `bar` column turn
+  `label`.
+- **An annotated screen (`figure`).** `callouts` put numbered badges on
+  the image: `paper` on `label`, with a `paper` ring, so a badge reads on a
+  light or a dark screenshot. The key repeats each number with its words,
+  beside the image, or under it on a narrow card (a container query) or
+  with `key: below`. On a slide the figure takes the stage width and the
+  fitter scales it for height.
+
 ## Type roles
 
 Five roles, fixed sizes at figure density. Renderers use the class, not a
@@ -292,6 +365,12 @@ below 0.62 of its width on a screen (the stage scrolls instead). Decks set
 - Routes (grid diagrams, `svg/router.ts`): orthogonal, around every node,
   never through one; edges that share a side spread their ports; parallel
   runs keep 8px apart; a back edge loops around its row.
+- Every marker, pattern, or filter with a fixed id lives in
+  `globalDefsSvg()` (`svg/defs.ts`), emitted once per document. A diagram
+  never carries its own copy: `url(#id)` resolves to the first element with
+  that id, and in a deck the first copy sits in a hidden slide, so the
+  second diagram loses its arrowheads. A def that differs per drawing
+  takes an id hashed from its content (the `wireframe` clip paths).
 
 ## Chrome around a figure
 

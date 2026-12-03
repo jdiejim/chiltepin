@@ -4,13 +4,15 @@
  * writes a single output file (defaulting next to the input).
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse as parsePath, relative, resolve } from 'node:path';
 import open from 'open';
 import { parseDocument } from 'chiltepin-core';
 import { renderDocument, toSlides } from 'chiltepin-render';
+import { readDocSource } from '../io/files.js';
+import { inlineLocalImages } from '../io/images.js';
 import { toPdf } from '../io/pdf.js';
 import { assertWritable } from '../io/write.js';
 import { loadConfig } from '../io/config.js';
@@ -88,7 +90,7 @@ export async function runSingle(opts: {
   readonly force?: boolean;
 }): Promise<SingleResult> {
   const inputAbs = resolve(opts.cwd, opts.input);
-  const source = await readFile(inputAbs, 'utf8');
+  const source = await readDocSource(inputAbs, relative(opts.cwd, inputAbs) || opts.input);
   const slug = parsePath(inputAbs).name;
   const doc = parseDocument(source, slug);
 
@@ -118,10 +120,18 @@ export async function runSingle(opts: {
     await mkdir(dir, { recursive: true });
     outputAbs = join(dir, `${slug}-${hash}.${EXT[opts.format]}`);
   } else {
-    outputAbs =
-      opts.output !== undefined
-        ? resolve(opts.cwd, opts.output)
-        : inputAbs.replace(/\.md$/i, `.${EXT[opts.format]}`);
+    // The sibling replaces a `.md` suffix; an input with another name
+    // (`notes.markdown`, `README`) takes the extension at its end. The source
+    // file is never the output: without this, the export replaces the source.
+    const sibling = /\.md$/i.test(inputAbs)
+      ? inputAbs.replace(/\.md$/i, `.${EXT[opts.format]}`)
+      : `${inputAbs}.${EXT[opts.format]}`;
+    outputAbs = opts.output !== undefined ? resolve(opts.cwd, opts.output) : sibling;
+    if (outputAbs === inputAbs) {
+      throw new Error(
+        `${opts.input} is the source document. The export cannot replace it. Give another path with -o.`,
+      );
+    }
     // Only a path the user named is guarded: the derived sibling
     // (`doc.md` → `doc.html`) is this command's own artifact by construction.
     if (opts.output !== undefined) {
@@ -145,10 +155,19 @@ export async function runSingle(opts: {
     }
   };
 
+  // An image path is relative to the source document. A PDF page has no
+  // folder, and a preview or an export to another folder is not beside the
+  // source, so those outputs carry their local images as `data:` URIs.
+  const sourceDir = dirname(inputAbs);
+  const beside = opts.preview !== true && dirname(outputAbs) === sourceDir;
+
   let bytes: number;
   if (opts.format === 'pdf') {
     // Auto-download the matching Chromium on first use, so `chiltepin pdf` just works.
-    const page = await named('PDF', () => renderDocument(doc, themeOpts));
+    const page = await inlineLocalImages(
+      await named('PDF', () => renderDocument(doc, themeOpts)),
+      sourceDir,
+    );
     const pdf = await toPdf(page, {
       autoInstallBrowser: true,
       log: (m) => console.error(m),
@@ -159,9 +178,10 @@ export async function runSingle(opts: {
     await writeFile(outputAbs, pdf);
     bytes = pdf.byteLength;
   } else {
-    const html = await named(opts.format === 'slides' ? 'slide deck' : 'page', () =>
+    const rendered = await named(opts.format === 'slides' ? 'slide deck' : 'page', () =>
       opts.format === 'slides' ? toSlides(doc, themeOpts) : renderDocument(doc, themeOpts),
     );
+    const html = beside ? rendered : await inlineLocalImages(rendered, sourceDir);
     await writeFile(outputAbs, html, 'utf8');
     bytes = Buffer.byteLength(html, 'utf8');
   }

@@ -20,6 +20,7 @@ import { fieldNamesAt } from './blocks/schema-walk.js';
 import { resolveSwimlaneLane } from './blocks/swimlaneLayout.js';
 import { TERSE_HINTS } from './blocks/contract.js';
 import { locateYamlPath } from './yaml.js';
+import { own } from './own.js';
 import { closest } from './suggest.js';
 import type { BlockType } from './types.js';
 
@@ -89,7 +90,8 @@ function renderIssue(kind: BlockType, issue: z.ZodIssue): IssueRender {
     // spelling the grammar does not have. Name the spellings that exist.
     if (issue.expected === 'object' && issue.received === 'string') {
       const listPath = issue.path.filter((seg): seg is string => typeof seg === 'string');
-      const terse = TERSE_HINTS[kind]?.[listPath.join('.')];
+      const hints = TERSE_HINTS[kind];
+      const terse = hints === undefined ? undefined : own(hints, listPath.join('.'));
       return {
         message: `${kind}: ${at}expected ${issue.expected}, got ${issue.received}`,
         hint:
@@ -272,6 +274,8 @@ const LENS_EXEMPT: ReadonlySet<string> = new Set([
   'meta', 'table', 'code', 'prose', 'divider', 'figure', 'pullquote',
   // One block per item by nature: a route, an event, a story, a pattern, a screen.
   'endpoint', 'eventcontract', 'userstory', 'pattern', 'wireframe', 'persona', 'modelcard',
+  // One per slide by nature; `W_LAYOUT_REPEAT` checks that their compositions vary.
+  'exhibit',
 ]);
 /** The habit block warns on its third use; every other lens on its fourth. */
 const LENS_LIMIT: Readonly<Record<string, number>> = { callout: 3 };

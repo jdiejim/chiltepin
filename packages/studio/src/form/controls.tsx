@@ -10,7 +10,8 @@
  *   dropdowns (free text allowed — the user is never trapped in a list):
  *   type → filter, ↑↓ → move, ⏎ → select, Esc → revert,
  * - accent enums as named swatches,
- * - color (house diagram palette swatches + native picker + hex field).
+ * - color (house diagram palette swatches + native picker + a text field
+ *   that takes a hex, a hue name or any CSS color the renderer accepts).
  *
  * Keyboard-first: mouse-only chrome (steppers' −/+, swatches, the native
  * color picker) carries `tabIndex={-1}` so Tab walks fields, not buttons.
@@ -24,7 +25,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FieldNode } from 'chiltepin-core';
 import { STATUS_COLOR_ALIASES } from 'chiltepin-core';
 import { coerceValue } from '../direct/paths.js';
-import type { RefOption, ResolvedControl } from './fieldKind.js';
+import { colorCommitValue, type RefOption, type ResolvedControl } from './fieldKind.js';
 import { filterComboOptions } from './keyboard.js';
 
 /** What a control does with the values it produces. */
@@ -316,18 +317,22 @@ function ColorControl({ value, optional, handlers }: {
   const [invalid, setInvalid] = useState(false);
   useEffect(() => setDraft(current), [current]);
 
-  const commitHex = (hex: string, done = false): void => {
-    if (hex === current) {
+  /** Commits what the user typed or picked — `colorCommitValue` decides what is a color. */
+  const commitColor = (typed: string, done = false): void => {
+    if (typed === current) {
       if (done) handlers.onDone?.();
       return;
     }
-    if (hex === '' && optional && handlers.onDelete !== undefined) {
-      handlers.onDelete();
-    } else if (HEX_RE.test(hex)) {
-      handlers.onCommit(hex.toLowerCase());
-    } else {
+    const c = colorCommitValue(typed);
+    if (!c.ok) {
       setInvalid(true);
       return;
+    }
+    if (c.value === '') {
+      if (optional && handlers.onDelete !== undefined) handlers.onDelete();
+      else handlers.onCommit('');
+    } else if (c.value !== current) {
+      handlers.onCommit(c.value);
     }
     if (done) handlers.onDone?.();
   };
@@ -373,7 +378,10 @@ function ColorControl({ value, optional, handlers }: {
             setInvalid(false);
             handlers.onStage?.(e.target.value);
           }}
-          onBlur={(e) => commitHex(e.target.value)}
+          // Commit the DRAFT, never the input's own value: for an unset or
+          // named color (`teal`) the well only shows a placeholder hex, and
+          // leaving it without picking must not write that placeholder.
+          onBlur={() => commitColor(draft)}
         />
         <input
           className={`stu-input stu-colorhex ${invalid ? 'stu-input-invalid' : ''}`}
@@ -384,13 +392,14 @@ function ColorControl({ value, optional, handlers }: {
           onChange={(e) => {
             setDraft(e.target.value);
             setInvalid(false);
-            if (HEX_RE.test(e.target.value)) handlers.onStage?.(e.target.value);
+            const c = colorCommitValue(e.target.value);
+            if (c.ok && c.value !== '') handlers.onStage?.(c.value);
           }}
-          onBlur={() => commitHex(draft)}
+          onBlur={() => commitColor(draft)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
-              commitHex(draft, true);
+              commitColor(draft, true);
             }
           }}
         />

@@ -4,11 +4,13 @@
  * - Header labels and text cells are inline Markdown (`renderInlineMd`): bold,
  *   `code`, links, and whatever inline syntax the prose pipeline knows. Raw
  *   HTML stays escaped. A number cell prints as a number, never as Markdown.
- * - Column objects take `align` ('l'|'c'|'r'), `highlight`, and a `type`:
+ * - Column objects take `align` ('l'|'c'|'r'), `highlight` (the label wash down
+ *   the column, its head in the label colour), and a `type`:
  *   `num` (formatted figures, an optional `unit`), `check` (yes / no /
  *   partial as ✓ ✗ – with the word kept for screen readers and copy), or
  *   `bar` (a num column plus a quiet bar scaled to the column's largest value).
- * - Cell objects take `tone` ('pos'|'neg'|'warn'|'muted'), `lead`, `highlight`.
+ * - Cell objects take `tone` ('pos'|'neg'|'warn'|'muted'), `lead`, `highlight` (the
+ *   accent: it still shows inside a highlighted column).
  * - A one-cell row `[{ v: Name, group: true }]` is a section label across the table.
  * - `foot` is one closing row (totals) under a rule.
  *
@@ -21,6 +23,7 @@ import { escapeHtml } from '../escape.js';
 import { renderInlineMd } from '../markdown.js';
 import { bl, bp } from '../paths.js';
 import { iconSvg } from '../svg/icons.js';
+import { wordTable } from '../wordTable.js';
 
 type TableData = BlockDataMap['table'];
 type Col = NonNullable<TableData['columns']>[number];
@@ -52,13 +55,14 @@ const MAX_DECIMALS = 6;
 /** Past this magnitude `toFixed` switches to exponent form; print the raw value. */
 const MAX_GROUPED = 1e15;
 
-const CHECK_WORDS: Readonly<Record<string, 'yes' | 'no' | 'partial'>> = {
+// Keyed by a cell's text: no prototype, so a cell that says `constructor` is plain text.
+const CHECK_WORDS: Readonly<Record<string, 'yes' | 'no' | 'partial'>> = wordTable({
   yes: 'yes',
   true: 'yes',
   no: 'no',
   false: 'no',
   partial: 'partial',
-};
+});
 const CHECK_DRAW = {
   yes: { icon: 'check', word: 'Yes' },
   no: { icon: 'x', word: 'No' },
@@ -123,7 +127,7 @@ function columnSpecs(cols: readonly Col[], rows: ReadonlyArray<readonly Cell[]>,
     const cls = [
       align === 'r' ? 'r' : align === 'c' ? 'c' : '',
       type === 'num' ? 'num' : type === 'bar' ? 'num bar' : type === 'check' ? 'chk' : '',
-      c.highlight === true ? 'hi' : '',
+      c.highlight === true ? 'col-hi' : '',
     ]
       .filter(Boolean)
       .join(' ');

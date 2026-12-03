@@ -18,6 +18,7 @@
 
 import {
   addForeignKey,
+  addRelation,
   ambiguousMessage,
   declareEntity,
   emptyModel,
@@ -368,9 +369,7 @@ export function convertPrisma(text: string): DialectResult {
     const key = [qualifiedName(rf.model), qualifiedName(target), rf.args.name ?? ''].sort().join('|');
     if (seenNm.has(key)) continue;
     seenNm.add(key);
-    model.relations.push({
-      from: qualifiedName(rf.model),
-      to: qualifiedName(target),
+    addRelation(model, rf.model, target, {
       card: 'N:M',
       ...(rf.args.name !== undefined ? { label: rf.args.name } : {}),
     });

@@ -29,6 +29,12 @@ export interface BlockAlias {
   readonly label: string;
   /** One-line "what it's for" (the type's former catalog description). */
   readonly description: string;
+  /**
+   * A starter body for an editor's "insert" (no fence lines), when the patch
+   * changes which fields the canonical type reads: the `chart` template is
+   * a bar chart (`labels` + `series`), and a waterfall reads `items`.
+   */
+  readonly template?: string;
 }
 
 /** The permanent aliases, keyed by the old fence tag. */
@@ -77,11 +83,16 @@ export const BLOCK_ALIASES: Readonly<Record<string, BlockAlias>> = {
   },
   waterfall: {
     type: 'chart',
-    patch: { kind: 'waterfall' },
+    // The former latency-budget type printed "ms" on its own. An old fence
+    // with no `unit` keeps that; a `chart` with `kind: waterfall` has no
+    // unit unless the author names one.
+    patch: { kind: 'waterfall', unit: 'ms' },
     sectionLabel: 'Budget',
     label: 'Budget waterfall',
     description:
       'A budget cascade — bars start where the previous total ended, with an optional dashed budget cap.',
+    template:
+      'title: Checkout latency budget\nunit: ms\nbudget: 800\nitems:\n  - { label: Gateway, value: 120 }\n  - { label: Fraud check, value: 260 }\n  - { label: Payment capture, value: 310 }\n  - { label: Render, value: 90 }',
   },
   funnel: {
     type: 'chart',
@@ -90,6 +101,8 @@ export const BLOCK_ALIASES: Readonly<Record<string, BlockAlias>> = {
     label: 'Conversion funnel',
     description:
       'A conversion funnel — stacked bands proportional to value, with stage-to-stage conversion chips.',
+    template:
+      'title: Signup funnel\nitems:\n  - { label: Visited, value: 12000 }\n  - { label: Started signup, value: 4100 }\n  - { label: Verified email, value: 2900 }\n  - { label: First project, value: 1300 }',
   },
   diff: {
     type: 'code',

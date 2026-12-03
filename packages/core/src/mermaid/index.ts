@@ -11,6 +11,7 @@
 
 import { stringify as stringifyYaml } from 'yaml';
 import type { BlockType } from '../types.js';
+import { own } from '../own.js';
 import { convertSequence } from './sequence.js';
 import { convertFlow } from './flow.js';
 import { convertErd } from './erd.js';
@@ -49,7 +50,7 @@ export function detectMermaidKind(text: string): MermaidKind | undefined {
     .find((l) => l.length > 0 && !l.startsWith('%%'));
   if (first === undefined) return undefined;
   const word = /^[\w-]+/.exec(first)?.[0];
-  return word !== undefined ? MERMAID_KEYWORDS[word] : undefined;
+  return word !== undefined ? own(MERMAID_KEYWORDS, word) : undefined;
 }
 
 /**

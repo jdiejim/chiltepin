@@ -2,7 +2,7 @@
  * "All documents" — the rail's root selection: every doc as a card with a
  * thumbnail of its first structural block (name · folder · edited · check
  * status), most recently edited first. Clicking a card opens it in Edit.
- * With no docs at all, an empty-state hero offers the template picker.
+ * With no docs at all, an empty-state hero offers to create the first one.
  *
  * Status shows errors only ("✓ pass" / "N errors") — warnings never block
  * publish, so they never change a doc's status. The count comes from the
@@ -18,19 +18,10 @@ import { docCheckStatus } from '../lib/checkView.js';
 import { docFolder, editedAgo } from '../lib/docList.js';
 import { DocCard } from './DocCard.js';
 import { IconDoc } from './Icons.js';
-import { TemplatePicker } from './TemplatePicker.js';
-
-/** The empty state's quick-start templates: real ids from DOC_TEMPLATES. */
-const STARTER_CHIPS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'system-design', label: 'system design' },
-  { id: 'adr', label: 'ADR' },
-  { id: 'api-spec', label: 'API spec' },
-  { id: 'postmortem', label: 'postmortem' },
-  { id: 'blank', label: 'blank' },
-];
+import { NewDocDialog } from './NewDocDialog.js';
 
 function EmptyState({ docsDir }: { docsDir: string }): JSX.Element {
-  const [picker, setPicker] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   return (
     <div className="stu-doclist-empty">
       <div className="stu-doclist-empty-inner">
@@ -39,30 +30,18 @@ function EmptyState({ docsDir }: { docsDir: string }): JSX.Element {
         </div>
         <div className="stu-doclist-empty-title">No documents yet</div>
         <p className="stu-doclist-empty-sub">
-          Every doc is a Markdown file in <code>{docsDir}/</code>. Start from a template — delete
-          what you don&rsquo;t need.
+          Every doc is a Markdown file in <code>{docsDir}/</code>. Name one, write its cover, then
+          add blocks with “/”.
         </p>
         <button
           type="button"
           className="stu-btn stu-btn-primary"
-          onClick={() => setPicker('blank')}
+          onClick={() => setCreating(true)}
         >
           Create your first doc
         </button>
-        <div className="stu-doclist-empty-chips">
-          {STARTER_CHIPS.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className="stu-doclist-empty-chip"
-              onClick={() => setPicker(c.id)}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
       </div>
-      {picker !== null && <TemplatePicker initial={picker} onClose={() => setPicker(null)} />}
+      {creating && <NewDocDialog onClose={() => setCreating(false)} />}
     </div>
   );
 }
@@ -71,8 +50,7 @@ export function DocList(): JSX.Element {
   const docs = useStudio((s) => s.docs);
   const meta = useStudio((s) => s.meta);
   const currentSlug = useStudio((s) => s.currentSlug);
-  const openDoc = useStudio((s) => s.openDoc);
-  const setMode = useStudio((s) => s.setMode);
+  const showDoc = useStudio((s) => s.showDoc);
   const { diagnostics } = useDerived();
 
   const docsDir = meta?.docsDir ?? 'docs';
@@ -83,11 +61,6 @@ export function DocList(): JSX.Element {
   const skinCss = useMemo(() => renderDocumentSegments(parseDocument('', 'home-skin')).css, []);
 
   if (docs.length === 0) return <EmptyState docsDir={docsDir} />;
-
-  const open = (slug: string): void => {
-    void openDoc(slug);
-    setMode('edit');
-  };
 
   return (
     <div className="stu-doclist">
@@ -101,7 +74,7 @@ export function DocList(): JSX.Element {
               folder={docFolder(d.slug, docsDir)}
               edited={editedAgo(d.mtimeMs)}
               status={docCheckStatus(d, { slug: currentSlug, errors: liveErrors })}
-              onOpen={() => open(d.slug)}
+              onOpen={() => void showDoc(d.slug)}
             />
           ))}
         </div>

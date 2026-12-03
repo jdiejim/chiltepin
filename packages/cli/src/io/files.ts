@@ -10,6 +10,7 @@
  * validating mojibake and calling it clean is worse than refusing to read it.
  */
 
+import { statSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import { basename, relative, resolve, sep } from 'node:path';
 import fg from 'fast-glob';
@@ -31,33 +32,108 @@ export interface DocFile {
   readonly encodingLine?: number;
 }
 
+/** What a set of patterns matched. */
+export interface DocMatches {
+  /** The matched documents, sorted by file path. */
+  readonly docs: DocFile[];
+  /** The patterns that matched no file, as the caller wrote them. */
+  readonly unmatched: string[];
+}
+
+/**
+ * How one pattern is searched. A pattern that names a path on disk is not a
+ * glob: a file is matched literally (so `api (v2).md` and a Windows path with
+ * backslashes find their file), and a directory stands for its `**\/*.md`.
+ */
+function toGlob(pattern: string, cwd: string): { readonly glob: string; readonly isDir: boolean } {
+  let isDir: boolean;
+  try {
+    isDir = statSync(resolve(cwd, pattern)).isDirectory();
+  } catch {
+    return { glob: pattern, isDir: false }; // not a path on disk: a glob
+  }
+  const literal = fg.convertPathToPattern(pattern);
+  if (!isDir) return { glob: literal, isDir: false };
+  return { glob: `${literal.replace(/\/+$/, '')}/**/*.md`, isDir: true };
+}
+
 /**
  * Expands one or more glob patterns to a list of {@link DocFile}s with read
- * content and derived slugs.
+ * content and derived slugs, and names the patterns that matched no file.
+ *
+ * A pattern that is an existing file is matched literally; a pattern that is
+ * an existing directory matches every `.md` file below it (`node_modules`
+ * excepted). A `!pattern` excludes files from every other pattern.
  *
  * Symlinks are not followed, and files that still resolve to the same inode
  * (a hard link, or a link named by two patterns) are loaded once — a `docs/loop
  * -> .` cycle otherwise yields the same document under dozens of slugs and a
  * pile of invented duplicate-id errors.
  *
- * @param patterns - One or more glob patterns (relative to `cwd`).
+ * @param patterns - One or more glob patterns or paths (relative to `cwd`).
  * @param cwd - The working directory the patterns resolve from.
  * @param docsRoot - The docs root the slug is derived against.
  */
+export async function matchDocs(
+  patterns: readonly string[],
+  cwd: string,
+  docsRoot: string,
+): Promise<DocMatches> {
+  const excluded = patterns.filter((p) => p.startsWith('!')).map((p) => p.slice(1));
+  const matches: string[] = [];
+  const unmatched: string[] = [];
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) continue;
+    if (pattern === '') {
+      unmatched.push(pattern);
+      continue;
+    }
+    const { glob, isDir } = toGlob(pattern, cwd);
+    const found = await fg(glob, {
+      cwd,
+      absolute: true,
+      onlyFiles: true,
+      dot: false,
+      followSymbolicLinks: false,
+      ignore: isDir ? [...excluded, '**/node_modules/**'] : excluded,
+    });
+    if (found.length === 0) unmatched.push(pattern);
+    matches.push(...found);
+  }
+  return { docs: await readDocs(matches, cwd, resolve(cwd, docsRoot)), unmatched };
+}
+
+/** The documents {@link matchDocs} finds, without the unmatched patterns. */
 export async function loadDocs(
   patterns: readonly string[],
   cwd: string,
   docsRoot: string,
 ): Promise<DocFile[]> {
-  const matches = await fg(patterns as string[], {
-    cwd,
-    absolute: true,
-    onlyFiles: true,
-    dot: false,
-    followSymbolicLinks: false,
-  });
-  const docsRootAbs = resolve(cwd, docsRoot);
+  return (await matchDocs(patterns, cwd, docsRoot)).docs;
+}
 
+/**
+ * Loads documents by path, with no glob expansion: each path is read as
+ * written. For a command that takes one file (`chiltepin review`).
+ */
+export async function loadDocFiles(
+  paths: readonly string[],
+  cwd: string,
+  docsRoot: string,
+): Promise<DocFile[]> {
+  return readDocs(
+    paths.map((p) => resolve(cwd, p)),
+    cwd,
+    resolve(cwd, docsRoot),
+  );
+}
+
+/** Reads each path once (by real path) and derives its slug; sorted by file. */
+async function readDocs(
+  matches: readonly string[],
+  cwd: string,
+  docsRootAbs: string,
+): Promise<DocFile[]> {
   // One entry per real path. A symlinked directory that fast-glob still walked
   // (because the link sits in the pattern itself) collapses back to one doc.
   const seen = new Set<string>();
@@ -86,6 +162,30 @@ export async function loadDocs(
   return files;
 }
 
+/**
+ * Reads one document for a command that renders a single file. The same
+ * decoding as {@link loadDocs}: a UTF-8 byte order mark is stripped, and a
+ * file that is not UTF-8 throws instead of rendering replacement characters.
+ *
+ * @param absolute - The file to read.
+ * @param label - The path to name in the error (default: `absolute`).
+ */
+export async function readDocSource(absolute: string, label: string = absolute): Promise<string> {
+  const decoded = decodeUtf8(await readFile(absolute));
+  if (decoded.encodingError !== undefined) {
+    throw new Error(`${label}: ${decoded.encodingError} ${ENCODING_HINT}`);
+  }
+  return decoded.source;
+}
+
+/** Removes a leading UTF-8 byte order mark from text that is already decoded. */
+export function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+/** The fix for a file that is not UTF-8, shared by the diagnostic and the thrown error. */
+const ENCODING_HINT = 'Re-save the file as UTF-8 (no byte order mark).';
+
 /** Turns the encoding failures in a doc set into diagnostics. */
 export function encodingDiagnostics(docs: readonly DocFile[]): Diagnostic[] {
   const out: Diagnostic[] = [];
@@ -97,7 +197,7 @@ export function encodingDiagnostics(docs: readonly DocFile[]): Diagnostic[] {
       level: 'error',
       code: 'E_ENCODING',
       message: d.encodingError,
-      hint: 'Re-save the file as UTF-8 (no byte order mark).',
+      hint: ENCODING_HINT,
     });
   }
   return out;

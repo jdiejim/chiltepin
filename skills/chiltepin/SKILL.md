@@ -2,39 +2,38 @@
 name: chiltepin
 description: >-
   Write, edit, validate, and render Chiltepin docs: Markdown with typed YAML
-  blocks for diagrams, API references, ADRs, runbooks, and slides. Use when
-  the user requests Chiltepin or the chiltepin CLI, or edits typed-block docs in a
-  Chiltepin project (chiltepin.config.*). Preserve an explicitly requested format;
+  blocks for diagrams, tables, API references, and slides, built from the
+  request and never from a template. Use when the user requests Chiltepin or
+  the chiltepin CLI, or edits typed-block docs in a Chiltepin project
+  (chiltepin.config.*). Preserve an explicitly requested format;
   installing this skill alone does not make every Markdown task a Chiltepin task.
 ---
 
 # Chiltepin — docs as Markdown with typed YAML blocks
 
-A doc is plain Markdown. Anything structured — a diagram, a table, a plan — is
+A doc is plain Markdown. Anything structured (a diagram, a table, a plan) is
 a fenced block whose info-string is the block type and whose body is YAML.
 The `.md` file is the only source of truth. Never paste HTML or SVG. Never
 place pixels: the renderer owns layout and colour, you own the facts.
 
 ## What a great doc looks like
 
-A great doc opens with two sentences the reader could forward: the answer,
-then the number or limit that forces it. If the answer is a proposal, the
-first sentence says so. The headings, read alone, make the argument. The
-first diagram shows the whole mechanism on one screen, loops intact. Later
-blocks zoom in on what breaks at the named limit, the number that matters,
-and the option chosen over the one rejected, with its cost. Each invented
-value is marked once. The doc ends on what happens next: the open decision
-and its owner, or the follow-up work.
+A great doc is built from the request: its scope, its sections, its nouns,
+its facts. No kind of document has a fixed outline. The doc also improves
+on the request: the answer leads, the order is logical, and each gap is
+named. It opens with two sentences the reader could forward: the answer,
+then the number or limit that forces it. The doc ends on what happens next:
+the open decision and its owner, or the follow-up work.
 
 ## Tools
 
 Use the project's CLI (`pnpm exec chiltepin`), else `npx -y chiltepin@latest`;
 in the Chiltepin repo, `node packages/cli/dist/bin.js`. Detailed references
-live beside this file — read them on demand (the table at the end).
+live beside this file — read them on demand.
 
 | Command | What it does |
 |---|---|
-| `chiltepin block` | Prints the catalog: it lists all 107 block types by family, and the old names that still work. |
+| `chiltepin block` | Prints the catalog: it lists all 108 block types by family, and the old names that still work. |
 | `chiltepin block <type>` | Prints one block's fields, field notes, terse forms, and a grammar example. |
 | `chiltepin check <file> --json` | Validates. Each diagnostic has a stable code, the value, and a hint. |
 | `chiltepin review <file>` | Runs the check, renders every block (light, dark, 400 px, print), and prints one line per problem with its fix in data terms. Writes `contact-sheet.png`. |
@@ -43,34 +42,38 @@ live beside this file — read them on demand (the table at the end).
 | `chiltepin sync openapi\|csv\|sql\|dbml\|prisma <file>` | Imports a real source, so you never retype it. |
 | `chiltepin audit [path]` | Reads a codebase and lists the docs it needs, with evidence. |
 | `chiltepin studio` · `build` | Opens the visual editor, or builds the static site. Hand these to the user. |
-| `chiltepin new <type>` | Prints an empty block scaffold. Doc templates (`new adr`) are for a person who starts blank; never fill one from a request. |
 
 ## The loop
 
-Run all seven steps for a full doc. For one diagram, run steps 1 and 3–7.
+Run all seven steps for a full doc. For one diagram, run steps 1 and 3–7,
+and write only `meta` and that block: no heading, no prose.
 
-1. **GROUND — build a fact inventory** from the request and every file the
-   user points at (import with `sync`). Start with the reader: who, when,
-   and what they decide or do next. Then list components (nodes),
-   interactions (edges, as verbs), numbers and their sources, limits,
-   failure cases, owners, and boundaries. For each limit (80 ms, 3 repairs),
-   find what happens when it is hit and who chose it; if nobody says, it is
-   an open question with an owner. Ask back when a critical fact is
-   missing (`reference/intake.md`).
-2. **PLAN — the headings make the argument.** One block per reader question
-   (table below; `reference/recipes.md`). Most single-topic docs need 2–5
-   blocks; a design or review doc can need more. Open with two sentences:
-   the answer, then the number or limit that forces it. Headings state
+1. **GROUND — read the request twice.** First for what it fixes: its
+   scope, the sections and order it names, its nouns, its size ("one
+   diagram"). Then for facts, with every file the user points at (import
+   with `sync`). Start the inventory with the reader: who, when, and what
+   they decide or do next. Then list components (nodes), interactions
+   (edges, as verbs), numbers and their sources, limits, failure cases,
+   owners, and boundaries. For each limit (80 ms, 3 repairs), find what
+   happens when it is hit and who chose it; if nobody says, it is an open
+   question with an owner. Ask back when a critical fact is missing
+   (`reference/intake.md`).
+2. **PLAN — the outline comes from the request (`reference/outline.md`).**
+   Write the answer in one sentence. List the questions this reader asks
+   after it, and give each one a section with one main block. Never add
+   a section because docs of this kind usually have one.
+   Keep the request's order; when it gives none: answer, proof, detail,
+   next — whole before part, normal path before failure. Headings state
    claims, or tasks in a how-to (`reference/writing.md`). The last section
-   says what happens next: the open decision and its owner, open questions
-   (`faq`), or follow-up work (`statustable`). Never end on caveats.
+   says what the reader does next.
 3. **CONTRACT — run `chiltepin block <type>` for each block.** Use only the
    fields it prints. Its example shows grammar only: never reuse its nouns,
    node count, layout, or shape.
 4. **COMPOSE — build from the kit (`reference/kit.md`).** Nodes come from the
    inventory, each with a `kind`. Groups mark real boundaries only; edge
-   labels are verbs. Omit `col`/`row` unless groups need them. Mark the one
-   thing the heading claims, once (the Focus table).
+   labels are verbs. Write nodes, actors, and rows in reading order; omit
+   `col`/`row` unless groups need them. Mark the one thing the heading
+   claims, once (the Focus table).
 5. **CHECK — run `chiltepin check <file> --json`.** Fix every error, and each
    warning in the data (`reference/check.md`). Rerun while each run makes
    progress. Never report a check you did not run; without the CLI, say so.
@@ -80,17 +83,22 @@ Run all seven steps for a full doc. For one diagram, run steps 1 and 3–7.
    - The headings, read alone, make the argument.
    - The first diagram shows the whole mechanism, loops intact.
    - Each limit says what happens at the limit, and who chose it.
-   - Each number has a unit, a window, a baseline, and a source.
+   - Each number has a unit, a window, and a source, and equals the
+     number in the block under it.
    - Each invented value is marked once; no block repeats another.
    - The last section says what to do or decide next, and who owns it.
+   - Each section the request names is there, in its order; every other
+     section answers a question this reader asks.
    - Would this outline fit any other request? If yes, rebuild it.
 7. **HANDOFF.** Give the `.md` and `.html` paths, the actual `check` and
    `review` results, open diagnostics, and open questions with owners.
-   Then one next step: open the `.html`, or edit in `chiltepin studio`.
+   Say what you added to the request and what you cut. Then one next
+   step: open the `.html`, or edit in `chiltepin studio`.
 
 **Invented facts.** Mark an invented value once, where the reader acts on
-it: in the block's `note`, or one inline "(assumed)". When most specifics
-are invented, say so once in the opening and set `meta.status: example`.
+it: in the block's `note`, or one inline "(assumed)", never in a diagram
+label. When most specifics are invented, say so once in the opening and
+set `meta.status: example`.
 When the central answer is invented, the first sentence says so and
 `meta.status` is `proposal`. Never invent a company or product name:
 write "our platform". Never write "the request": the reader never saw it.
@@ -99,8 +107,6 @@ Editing a doc: read it whole, change the one block, and carry the fact into
 related blocks. Rewrite the whole doc only on request.
 
 ## Pick the block by the reader's question
-
-Find the question, read the family file, and avoid the trap.
 
 | Reader question | Read | Pick, and the trap |
 |---|---|---|
@@ -123,20 +129,20 @@ Find the question, read the family file, and avoid the trap.
 | Which tokens, and how do we use them? | `design-system.md` | `palette`, `typescale`, `dodont`, `inventory`, `wireframe` |
 | How does the algorithm move through the data? | `algorithms.md` | `array`, `linkedlist`, `bintree`, `hashmap`, or `graph` with `state`. Not `flow` |
 | Is it a table, or a table with a job? | `tables-data.md` | `table` only when every cell is a plain fact |
+| What is the whole argument on one slide? | `layouts.md` | an `exhibit` of several panels |
 
 The type name is a hint, not a cage: a `quadrant` is any two-axis 2×2, a
 `cvt` any before → after in words (numbers per row: a dumbbell `chart`).
 Relabel every axis and unit in the user's nouns.
 Fixed frames (`agentloop`, `cycle`, `swot`, `scqa`, `pyramid`, `chevrons`)
 draw one set picture: choose one only when the facts already have that
-shape. Old block names stay valid (`chiltepin block` lists them); write
-the canonical name.
+shape.
 
 ## Writing rules
 
 - **Quote any YAML value that contains `,` `:` `#` `{` `}` or starts with a
   special character.** Inside `{ a: b, c: d }` an unquoted comma splits a
-  phrase into keys. Quote numbers that must be strings (`version: "1.0"`).
+  phrase into keys. Quote a number a table cell must show as text (`"1.10"`).
   Always quote prose fields (`desc`, `note`, `summary`, `description`).
   When unsure, write the body as JSON — it is valid YAML.
 - Prefer the terse one-line forms the contract prints (`a -> b: label`,
@@ -157,9 +163,9 @@ the canonical name.
 - Use the user's nouns verbatim, and one name for one thing in every block.
 - **Inline styling** (`==highlight==`, `[Beta]{.pill .done}`, `:check:`) is
   rare: one highlight per section, chips for status words (`reference/writing.md`).
-- **Vary the lens.** A third `callout` or a fourth block of one type warns
-  (`W_LENS_REPEAT`). Reach past `callout`, `table`, `sequence`, `flow`:
-  code to copy → `code`; terms → `glossary`; reader questions → `faq`.
+- **Vary the lens.** A third `callout`, a fourth block of one type
+  (`W_LENS_REPEAT`), or a repeated exhibit layout (`W_LAYOUT_REPEAT`) warns. Reach past `callout`, `table`, `sequence`,
+  `flow`: code to copy → `code`; terms → `glossary`; questions → `faq`.
 - Never trim diagram data (names, messages, labels, values) to fit; split
   the diagram. `sequence`, `flow`, `erd`, `state`, and pie `chart` also accept
   ```mermaid, with fewer fields (`reference/mermaid.md`).
@@ -169,8 +175,7 @@ the canonical name.
 `reference/style-ste.md` is the authority. Between blocks, a descriptive
 paragraph holds 6 sentences at most and a procedure 3; most need 2–4.
 Every sentence carries a fact, a decision, or a consequence. Banned
-openers: "In this section", "This diagram shows", "It's important to note",
-"At a high level". Block text fields keep every fact in short active
+openers ("In this section", "This diagram shows") warn. Block text fields keep every fact in short active
 sentences. Diagram data is untouchable.
 
 ## Read more only when the task needs it
@@ -179,13 +184,13 @@ sentences. Diagram data is untouchable.
 |---|---|
 | `reference/kit.md` | Any `flow` or `block`: node kinds by hue, edges, groups, the Focus table, AI composition, splits, fit. |
 | `reference/blocks/<family>.md` | Choosing between neighbours in one family. |
-| `reference/recipes.md` | A whole document: the questions each kind of doc raises, and how it ends. |
+| `reference/outline.md` | Any doc with sections: what the request fixes, order, placement, how to improve on it, endings. |
 | `reference/writing.md` | The opening, headings, the page contract, `meta`, links, numbers, inline styling, every YAML trap. |
 | `reference/check.md` | A diagnostic code you do not recognise. |
-| `reference/derivations/*.md` | Worked derivations: request facts → reader → outline. Reasoning only, no YAML. |
 | `reference/patterns.md` | Events, queues, streams, fan-out, outbox, CQRS, sagas, retries. |
 | `reference/patterns-design.md` | A GoF or architectural pattern: the blocks that document it. |
 | `reference/system-design.md` | Any "design an X" ask — the eight-step method. |
 | `reference/intake.md` | An unclear reader or scope — the questions to ask back, by reader. |
 | `reference/decks.md` | Any slides or deck ask. |
+| `reference/layouts.md` | Any slide: exhibit patterns by question. |
 | `reference/organizing.md` | Multi-doc work — file naming, splitting, index docs. |

@@ -1978,6 +1978,7 @@ kbd {
   padding: 0;
   cursor: crosshair;
   pointer-events: auto;
+  touch-action: none;
   box-shadow: var(--stu-shadow);
   z-index: 6;
   animation: stu-fade-in 0.1s ease-out;
@@ -2015,6 +2016,7 @@ kbd {
   background: var(--stu-panel);
   padding: 0;
   pointer-events: auto;
+  touch-action: none;
   box-shadow: var(--stu-shadow);
   z-index: 6;
   animation: stu-fade-in 0.1s ease-out;
@@ -3076,167 +3078,6 @@ kbd {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--stu-red) 26%, transparent);
 }
 
-/* ---------- template picker (the "+ New doc" modal) ---------- */
-
-.stu-tpl {
-  width: 92vw;
-  max-width: 760px;
-  max-height: 82vh;
-  background: var(--stu-panel);
-  border-radius: 14px;
-  box-shadow: var(--stu-shadow-lift);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: stu-sheet-in 0.16s ease-out;
-}
-
-.stu-tpl-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--stu-rule);
-  flex: none;
-}
-
-.stu-tpl-head h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
-  color: var(--stu-display);
-  white-space: nowrap;
-}
-
-.stu-tpl-slug {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--stu-rule);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-family: var(--stu-mono);
-  font-size: 12px;
-  outline: none;
-}
-
-.stu-tpl-slug:focus {
-  border-color: var(--stu-navy);
-  box-shadow: var(--stu-ring);
-}
-
-.stu-tpl-filter {
-  flex: none;
-  display: block;
-  padding: 12px 18px 0;
-}
-
-.stu-tpl-filter input {
-  width: 100%;
-  border: 1px solid var(--stu-rule);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 12px;
-  outline: none;
-}
-
-.stu-tpl-filter input:focus {
-  border-color: var(--stu-navy);
-  box-shadow: var(--stu-ring);
-}
-
-.stu-tpl-none {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 18px 2px;
-  font-size: 12px;
-  color: var(--stu-muted);
-}
-
-.stu-tpl-body {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-  padding: 14px 18px;
-  overflow-y: auto;
-}
-
-.stu-tpl-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  text-align: left;
-  border: 1px solid var(--stu-rule);
-  border-radius: 10px;
-  background: var(--stu-panel);
-  padding: 12px;
-  cursor: pointer;
-  transition: border-color 0.13s ease-out, box-shadow 0.13s ease-out;
-}
-
-.stu-tpl-card:hover {
-  border-color: var(--stu-navy);
-}
-
-.stu-tpl-card:focus-visible {
-  outline: none;
-  border-color: var(--stu-navy);
-  box-shadow: var(--stu-ring);
-}
-
-.stu-tpl-card-active,
-.stu-tpl-card-active:hover {
-  border-color: var(--stu-navy);
-  box-shadow: 0 0 0 1px var(--stu-navy), 0 0 0 4px color-mix(in srgb, var(--stu-navy) 12%, transparent);
-}
-
-.stu-tpl-card-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--stu-ink);
-}
-
-.stu-tpl-card-desc {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--stu-slate);
-}
-
-.stu-tpl-card-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-.stu-tpl-card-chips code {
-  font-family: var(--stu-mono);
-  font-size: 10px;
-  color: var(--stu-slate);
-  background: var(--stu-rule-soft);
-  border-radius: 5px;
-  padding: 1px 6px;
-}
-
-.stu-tpl-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--stu-rule);
-  flex: none;
-}
-
-.stu-tpl-hint {
-  flex: 1;
-  font-size: 11.5px;
-  color: var(--stu-slate);
-}
-
 /* ─── union fields (Simple ⇄ Detailed) ─────────────────────────────────────── */
 
 .stu-union {
@@ -3719,6 +3560,23 @@ kbd {
   padding: 1px 4px;
 }
 
+/* ---------- small dialogs: "+ New doc" and the OpenAPI import ----------
+   A true modal: a scrim over the whole app, the card centred near the top.
+   These dialogs must not use `.stu-sheet-backdrop` — that class is the Edit
+   Sheet's docked column (a 430px strip on the right that insets the canvas
+   and folds the rail), so a dialog inside it draws off the right edge. */
+.stu-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--stu-scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 14vh 16px 16px;
+  animation: stu-fade-in 0.14s ease-out;
+}
+
 .stu-import {
   width: 92vw;
   max-width: 460px;
@@ -3779,6 +3637,19 @@ kbd {
 .stu-import-slug:focus {
   border-color: var(--stu-navy);
   box-shadow: var(--stu-ring);
+}
+
+/* A name that cannot be created: the field takes the error colour and the
+   reason sits directly under it, inside the gap the field already leaves. */
+.stu-import-slug[aria-invalid='true'] {
+  border-color: var(--stu-red);
+}
+
+.stu-import-problem {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--stu-red);
+  margin: -8px 0 12px;
 }
 
 .stu-import-foot {
@@ -4439,7 +4310,9 @@ a.stu-btn {
 
 .stu-rail {
   position: relative;
-  flex: 0 0 232px;
+  /* The rail's dragged width (set on :root by the rail, so the keybar can
+     clear it too); 232px until someone drags it. */
+  flex: 0 0 var(--stu-rail-w, 232px);
   display: flex;
   background: var(--stu-panel);
   border-right: 1px solid var(--stu-rule);
@@ -4450,6 +4323,116 @@ a.stu-btn {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Brand row: the mark and name, and the hide-sidebar button at the right. */
+.stu-rail-top {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.stu-rail-top .stu-rail-brand {
+  flex: 1;
+  min-width: 0;
+}
+
+.stu-rail-hide {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 4px 10px 0 0;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--stu-gray);
+  cursor: pointer;
+}
+
+.stu-rail-hide:hover {
+  background: var(--stu-well);
+  color: var(--stu-navy);
+}
+
+/* The resize handle: a 7px strip over the rail's right edge. The line it
+   draws shows on hover, on focus, and while dragging. */
+.stu-rail-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 20;
+  touch-action: none;
+}
+
+.stu-rail-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.stu-rail-resize:hover::after,
+.stu-rail-resize:focus-visible::after,
+.stu-rail-resizing .stu-rail-resize::after {
+  background: var(--stu-navy);
+}
+
+.stu-rail-resize:focus-visible {
+  outline: none;
+}
+
+/* While dragging: no text selection, and the resize cursor everywhere. */
+.stu-rail-resizing,
+.stu-app:has(.stu-rail-resizing) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Hidden (wide windows): the rail keeps only its icon strip; the search icon
+   or ⌘K still opens the full rail as a drawer over the canvas. */
+.stu-rail.stu-rail-collapsed {
+  flex: 0 0 52px;
+}
+
+.stu-rail-collapsed .stu-rail-mini {
+  display: flex;
+}
+
+.stu-rail-collapsed .stu-rail-full {
+  display: none;
+}
+
+.stu-rail-collapsed.stu-rail-drawer .stu-rail-full {
+  display: flex;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 232px;
+  background: var(--stu-panel);
+  border-right: 1px solid var(--stu-rule);
+  box-shadow: var(--stu-shadow-lift);
+  z-index: 60;
+}
+
+.stu-rail-collapsed.stu-rail-drawer .stu-rail-hide {
+  display: none;
+}
+
+/* The show-sidebar button sits at the bottom of the strip. */
+.stu-rail-show {
+  margin-top: auto;
 }
 
 .stu-rail-brand {
@@ -5024,34 +5007,11 @@ a.stu-export-item {
   font-size: 12px;
 }
 
-.stu-doclist-empty-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.stu-doclist-empty-chip {
-  border: 1px solid var(--stu-rule);
-  border-radius: 8px;
-  background: var(--stu-panel);
-  padding: 4px 12px;
-  font-size: 12px;
-  color: var(--stu-slate);
-  cursor: pointer;
-}
-
-.stu-doclist-empty-chip:hover {
-  border-color: var(--stu-navy);
-  color: var(--stu-navy);
-}
-
 /* The fixed keybar (Shortcuts) must not cover the rail footer: while the
    rail is on screen, the strip spans only the main column. Present mode has
    no rail, so the keybar keeps the full width there. */
 .stu-app:has(.stu-rail) .stu-keybar {
-  left: 232px;
+  left: var(--stu-rail-w, 232px);
 }
 
 /* ── Narrow: the rail collapses to its icon strip ─────────────────────────── */
@@ -5066,6 +5026,13 @@ a.stu-export-item {
   }
 
   .stu-rail-full {
+    display: none;
+  }
+
+  /* The window decides here: no resizing, and no hide/show buttons. */
+  .stu-rail-resize,
+  .stu-rail-hide,
+  .stu-rail-show {
     display: none;
   }
 
@@ -5085,6 +5052,31 @@ a.stu-export-item {
 
   .stu-savemeta {
     display: none;
+  }
+
+  /* …except when it says something the author must not miss: there is no
+     other sign of unsaved edits, a write on the wire, or a conflict. */
+  .stu-savemeta[data-state='dirty'],
+  .stu-savemeta[data-state='saving'],
+  .stu-savemeta[data-state='conflict'] {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* On a phone the breadcrumb gives way first, then the status (ellipsis),
+     so the bar never overflows; the Save button keeps its size. */
+  .stu-crumb {
+    flex-shrink: 20;
+  }
+
+  .stu-savewrap {
+    min-width: 0;
+  }
+
+  .stu-savebtn {
+    flex: none;
   }
 
   /* Keybar clears the icon strip (see the wide-rail rule below). */
@@ -5212,6 +5204,25 @@ a.stu-export-item {
   }
 
   .stu-app:has(.stu-sheet-backdrop) .stu-rail-full {
+    display: none;
+  }
+
+  /* The strip's search icon (or ⌘K) still opens the full rail as a drawer —
+     the same drawer the narrow layout and the hidden rail use. */
+  .stu-app:has(.stu-sheet-backdrop) .stu-rail-drawer .stu-rail-full {
+    display: flex;
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 232px;
+    background: var(--stu-panel);
+    border-right: 1px solid var(--stu-rule);
+    box-shadow: var(--stu-shadow-lift);
+    z-index: 60;
+  }
+
+  .stu-app:has(.stu-sheet-backdrop) .stu-rail-drawer .stu-rail-hide {
     display: none;
   }
 }
@@ -5527,7 +5538,6 @@ a.stu-export-item {
 .stu-picker-yaml:focus-visible,
 .stu-doclist-row:focus-visible,
 .stu-doccard:focus-visible,
-.stu-doclist-empty-chip:focus-visible,
 .stu-keybar-x:focus-visible,
 .stu-keys-card header button:focus-visible,
 .stu-keys-tour:focus-visible,

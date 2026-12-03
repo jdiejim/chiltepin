@@ -37,14 +37,7 @@ import {
   type CsvBlockKind,
   type SchemaDialect,
 } from './commands/sync.js';
-import {
-  templateFor,
-  writeNewDoc,
-  NewPickerApp,
-  DOC_TEMPLATES,
-  DOC_TEMPLATE_INFO,
-  isDocTemplate,
-} from './commands/new.js';
+import { templateFor, writeNewDoc, NewPickerApp } from './commands/new.js';
 import { projectStatus, formatStatus } from './commands/status.js';
 import { runAudit, formatAudit } from './commands/audit/run.js';
 import { DiagnosticsTable, formatDiagnosticsPlain } from './ui/DiagnosticsTable.js';
@@ -74,13 +67,20 @@ function printInitSummary(result: InitResult): void {
   console.log(
     pc.bold(`\nCreated ${result.created.length} file(s), skipped ${result.skipped.length}.`),
   );
+  // The starter docs go to the project's docs folder, which an existing
+  // config can set to another name: the hints name the folder they went to.
+  const starter =
+    [...result.created, ...result.skipped]
+      .map((f) => f.split('\\').join('/'))
+      .find((f) => f.endsWith('/getting-started.md')) ?? 'docs/getting-started.md';
+  const docsDir = starter.slice(0, -'/getting-started.md'.length);
   console.log(
     pc.dim(
-      'Layout: docs/<area>/<doc>.md, kebab-case names · output goes to dist/ — do not commit it.',
+      `Layout: ${docsDir}/<area>/<doc>.md, kebab-case names · output goes to dist/ — do not commit it.`,
     ),
   );
   console.log(
-    `Next: ${pc.cyan('chiltepin check')} ${pc.dim('·')} ${pc.cyan('chiltepin docs/getting-started.md')} ${pc.dim('(render + open)')}`,
+    `Next: ${pc.cyan('chiltepin check')} ${pc.dim('·')} ${pc.cyan(`chiltepin ${starter}`)} ${pc.dim('(render + open)')}`,
   );
   console.log(
     `AI:   ${pc.cyan('npx skills add jdiejim/chiltepin -y')} ${pc.dim('installs the authoring skill into Claude Code, Cursor, Codex, and 70+ agents')}`,
@@ -113,12 +113,20 @@ export async function main(argv: readonly string[]): Promise<number> {
   // (or an init hint outside a project); non-TTY keeps the help output.
   program
     .argument('[file]', 'a .md file to render + open in the browser (same as `chiltepin html <file> -p`)')
-    .action(async (file: string | undefined) => {
+    .action(async (file: string | undefined, _opts: unknown, root: Command) => {
       const cwd = process.cwd();
       if (file !== undefined) {
         if (!/\.md$/i.test(file)) {
           // Keep the unknown-command contract for non-.md strays (`chiltepin claude`).
           console.error(`error: unknown command '${file}'`);
+          exitCode = 1;
+          return;
+        }
+        // The shortcut renders one file. A second argument is an error, not noise.
+        if (root.args.length > 1) {
+          console.error(
+            `error: too many arguments. \`chiltepin <file.md>\` renders one file, but got ${root.args.length}.`,
+          );
           exitCode = 1;
           return;
         }
@@ -182,10 +190,18 @@ export async function main(argv: readonly string[]): Promise<number> {
         docsRoot: config.docsDir,
         ...(opts.strictProse === true ? { strictProse: true } : {}),
       });
+      // An argument that matches no file is a usage error (exit 2): a typo
+      // must not pass as a clean check. Bare `chiltepin check` in a project
+      // with no docs yet has no argument to be wrong, and stays exit 0.
+      const unmatched = globs.length > 0 ? result.unmatched : [];
+      // "0 files checked, no diagnostics" beside that error would read as a pass.
+      const nothingChecked = unmatched.length > 0 && result.files.length === 0;
       if (opts.json === true) {
         process.stdout.write(
           JSON.stringify({ diagnostics: result.diagnostics, files: result.files }, null, 2) + '\n',
         );
+      } else if (nothingChecked) {
+        // The error below is the whole result.
       } else if (isInteractive) {
         flourish('check');
         const { waitUntilExit } = inkRender(
@@ -202,6 +218,13 @@ export async function main(argv: readonly string[]): Promise<number> {
         );
       }
       exitCode = result.exitCode;
+      if (unmatched.length > 0) {
+        const named = unmatched.map((p) => `"${p}"`).join(', ');
+        console.error(
+          pc.red(`No file matches ${named}. Give the path to a .md file, a folder, or a glob.`),
+        );
+        exitCode = 2;
+      }
     });
 
   // `chiltepin audit [path]` — evidence report + rule-derived doc recommendations.
@@ -249,23 +272,22 @@ export async function main(argv: readonly string[]): Promise<number> {
       console.log(`${pc.green(verb)} ${result.output} ${pc.dim(`(${result.bytes} bytes)`)}`);
     });
 
-  // `chiltepin new [name]` — one verb for "make something": doc templates (adr,
-  // runbook, …) AND single-block scaffolds (sequence, erd, …), resolved by
-  // name (alias spellings like `waterfall` resolve to their canonical block).
-  // Bare + TTY → two-section Ink picker; bare + non-TTY → list the names.
+  // `chiltepin new [type]` — a single-block scaffold (sequence, erd, …),
+  // resolved by block type (alias spellings like `waterfall` resolve to their
+  // canonical block). There are no whole-document templates: a doc takes its
+  // outline from its own facts.
+  // Bare + TTY → Ink picker by family; bare + non-TTY → list the names.
   program
-    .command('new [name]')
-    .description(
-      'Create from a template — a full doc (adr, runbook, …) or a single block (sequence, erd, …)',
-    )
+    .command('new [type]')
+    .description('Scaffold one block (sequence, erd, …) to start a doc from')
     .option('-o, --output <path>', 'write to a file instead of printing to stdout')
     .option('--force', 'with -o, replace the file if it already exists')
     .action(async (nameArg: string | undefined, opts: { output?: string; force?: boolean }) => {
       const cwd = process.cwd();
 
-      // Resolve a name: doc template → block type → permanent alias.
-      const resolveName = (n: string): { type: string; note?: string } | undefined => {
-        if (isDocTemplate(n) || BLOCK_TYPES.includes(n as BlockType)) return { type: n };
+      // Resolve a name: block type → permanent alias.
+      const resolveName = (n: string): { type: BlockType; note?: string } | undefined => {
+        if (BLOCK_TYPES.includes(n as BlockType)) return { type: n as BlockType };
         const alias = BLOCK_ALIASES[n];
         if (alias !== undefined) {
           const patch = Object.entries(alias.patch ?? {})
@@ -279,7 +301,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         return undefined;
       };
 
-      const emit = async (type: string): Promise<void> => {
+      const emit = async (type: BlockType): Promise<void> => {
         if (opts.output !== undefined) {
           const p = await writeNewDoc({
             cwd,
@@ -290,9 +312,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           console.log(`${pc.green('✓')} Wrote ${p}`);
           return;
         }
-        const content = isDocTemplate(type)
-          ? (DOC_TEMPLATES[type] as string)
-          : templateFor(type as BlockType);
+        const content = templateFor(type);
         if (isInteractive)
           console.log(pc.dim(`# ${type} — paste into a docs/*.md (or re-run with -o <path>)\n`));
         process.stdout.write(content);
@@ -304,12 +324,12 @@ export async function main(argv: readonly string[]): Promise<number> {
         const hit = resolveName(nameArg);
         if (hit === undefined) {
           console.error(
-            pc.red(`Unknown template or block: ${nameArg}. Run \`chiltepin new\` to list them.`),
+            pc.red(`Unknown block type: ${nameArg}. Run \`chiltepin new\` to list them.`),
           );
           exitCode = 2;
           return;
         }
-        // The alias note rides stderr so piped stdout stays a clean template.
+        // The alias note rides stderr so piped stdout stays a clean scaffold.
         if (hit.note !== undefined) console.error(pc.yellow(hit.note));
         await emit(hit.type);
         return;
@@ -317,22 +337,17 @@ export async function main(argv: readonly string[]): Promise<number> {
 
       // Bare `chiltepin new`, non-TTY: list every name (script-safe).
       if (!isInteractive) {
-        console.log('Doc templates:');
-        const nameWidth = Math.max(...Object.keys(DOC_TEMPLATE_INFO).map((n) => n.length)) + 2;
-        for (const [name, info] of Object.entries(DOC_TEMPLATE_INFO)) {
-          console.log(`  ${name.padEnd(nameWidth)}${info.description}`);
-        }
-        console.log('\nBlocks:');
+        console.log('Blocks:');
         for (const fam of BLOCK_FAMILIES) {
           console.log(`  ${fam.label}: ${familyBlocks(fam.id).join('  ')}`);
         }
-        console.log('\nUsage: chiltepin new <name> [-o <path>]');
+        console.log('\nUsage: chiltepin new <type> [-o <path>]');
         return;
       }
 
-      // Bare `chiltepin new`, TTY: two-section picker (Doc templates | Blocks by family).
+      // Bare `chiltepin new`, TTY: pick a family, then a block.
       flourish('new');
-      let picked: string | undefined;
+      let picked: BlockType | undefined;
       const { waitUntilExit } = inkRender(
         <NewPickerApp
           onPick={(n) => {
@@ -362,9 +377,11 @@ export async function main(argv: readonly string[]): Promise<number> {
         ...(opts.out !== undefined ? { out: opts.out } : {}),
         ...(opts.richIndex !== undefined ? { richIndex: opts.richIndex } : {}),
       });
-      // Each finding prints at its own level. Only a render failure (E_RENDER)
-      // fails the build: it names the document and the block, the rest of the
-      // build still ran, and the exit code is 1. `chiltepin check` stays the gate.
+      // Each finding prints at its own level. Only a page that could not be
+      // built fails the build: a render failure (E_RENDER names the document
+      // and the block) or a taken output path (E_PAGE_COLLISION). The rest of
+      // the build still ran, and the exit code is 1. `chiltepin check` stays
+      // the gate.
       if (result.diagnostics.length > 0) {
         for (const d of result.diagnostics) {
           const loc = d.line !== undefined ? `${d.file}:${d.line}` : d.file;
@@ -864,6 +881,17 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
   }
 
+  // An argument a command does not take is an error: `chiltepin init my-project`
+  // must not scaffold into the current folder and drop the name. The root keeps
+  // its own check (above), so a mistyped command still reads "unknown command".
+  const refuseExtraArguments = (parent: Command): void => {
+    for (const cmd of parent.commands) {
+      cmd.allowExcessArguments(false);
+      refuseExtraArguments(cmd);
+    }
+  };
+  refuseExtraArguments(program);
+
   try {
     await program.parseAsync(argv as string[], { from: 'node' });
   } catch (err) {
@@ -871,7 +899,8 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (e.code === 'commander.helpDisplayed' || e.code === 'commander.version') {
       return 0;
     }
-    if (e.code === 'commander.help') return 0;
+    // `commander.help` carries its own code: 0 for `chiltepin help`, 1 when a
+    // command group ran with no subcommand (`chiltepin sync`).
     if (typeof e.exitCode === 'number' && e.code?.startsWith('commander.')) {
       return e.exitCode;
     }

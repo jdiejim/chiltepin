@@ -11,14 +11,14 @@
  *   and is not reported.
  * - `W_EMPTY_GROUP` — a group panel whose cells hold no node. Checked only
  *   when every node carries `col` and `row`, so the cells are known.
- * - `W_DUP_EDGE` — the same `from`, `to`, and label written twice.
+ * - `W_DUP_EDGE` — the same `from`, `to`, label, kind, and step written twice.
  * - `W_DECISION_LABEL` — a decision with two or more branches, one of them
  *   unlabelled: the reader cannot tell which answer takes which branch.
  * - `W_ERROR_INTO_SUCCESS` — a `flow` whose success and failure ends are
  *   mixed up: an end that reads as success is reached only by error edges, an
  *   end that reads as a failure is reached by no error edge (so it draws as
- *   the happy path), or an error edge joins the success end while another end
- *   exists.
+ *   the happy path), or an error edge joins an end that does not read as a
+ *   failure while another end exists.
  * - `W_IDLE_ACTOR` — a `sequence` actor that sends and receives nothing.
  *
  * Every finding names the item and its data path, and the hint says the fix
@@ -139,6 +139,8 @@ interface Edge {
   readonly to: string;
   readonly label: string;
   readonly kind: string | undefined;
+  /** The request step of a numbered edge (`3. api -> cache`), when it has one. */
+  readonly step: number | undefined;
   readonly index: number;
 }
 
@@ -148,15 +150,23 @@ function edgesOf(data: Rec, shape: GraphShape): Edge[] {
     const from = str(item['from']);
     const to = str(item['to']);
     if (from === undefined || to === undefined) continue;
-    out.push({ from, to, label: shown(str(item[shape.edgeLabel]) ?? ''), kind: str(item['kind']), index });
+    out.push({
+      from,
+      to,
+      label: shown(str(item[shape.edgeLabel]) ?? ''),
+      kind: str(item['kind']),
+      step: num(item['step']),
+      index,
+    });
   }
   return out;
 }
 
-/** `from -> to: label` in the terse form, with the arrow of its kind (`-x->` error, `-->` dashed). */
+/** `from -> to: label` in the terse form, with the arrow of its kind (`-x->` error, `-->` dashed) and its `3. ` step. */
 function edgeText(e: Edge): string {
   const arrow = e.kind === 'error' ? '-x->' : e.kind === 'dashed' ? '-->' : '->';
-  return `${e.from} ${arrow} ${e.to}${e.label === '' ? '' : `: ${e.label}`}`;
+  const step = e.step === undefined ? '' : `${String(e.step)}. `;
+  return `${step}${e.from} ${arrow} ${e.to}${e.label === '' ? '' : `: ${e.label}`}`;
 }
 
 /** A cell rectangle (inclusive), 1-based like the schema. */
@@ -287,7 +297,9 @@ function lintEmptyGroups(f: Findings, data: Rec, shape: GraphShape): void {
 function lintDuplicateEdges(f: Findings, shape: GraphShape, edges: readonly Edge[]): void {
   const seen = new Set<string>();
   for (const e of edges) {
-    const key = `${e.from}\u0000${e.to}\u0000${e.label.toLowerCase()}`;
+    // A copy repeats the whole line. The same hop at another step of a
+    // request, or drawn solid and then dashed, is a second fact.
+    const key = [e.from, e.to, e.label.toLowerCase(), e.kind ?? '', e.step === undefined ? '' : String(e.step)].join('\u0000');
     if (!seen.has(key)) {
       seen.add(key);
       continue;
@@ -354,7 +366,9 @@ function lintFlowEnds(f: Findings, data: Rec, shape: GraphShape, edges: readonly
         `Write the edge into it as an error edge (\`${(into[0] as Edge).from} -x-> ${id}\`).`,
         label,
       );
-    } else if (err.length > 0 && err.length < into.length) {
+    } else if (err.length > 0 && err.length < into.length && !FAILURE_WORDS.test(label)) {
+      // An end that reads as a failure is where an error edge belongs: a
+      // plain edge beside it (a timeout, a manual cancel) is no mix-up.
       f.push(
         'W_ERROR_INTO_SUCCESS',
         [shape.nodes, index],

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { get } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { get, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -95,6 +95,39 @@ async function startStudio(opts?: {
 }
 
 const api = (port: number, path: string): string => `http://127.0.0.1:${port}${path}`;
+
+/**
+ * One request with every header under the test's control. `fetch` does not
+ * let a caller set `Host`, and the security tests are about that header.
+ */
+function raw(
+  port: number,
+  opts: { method?: string; path: string; headers?: Record<string, string>; body?: string },
+): Promise<{ status: number; body: string }> {
+  return new Promise((res, rej) => {
+    const req = request(
+      { host: '127.0.0.1', port, path: opts.path, method: opts.method ?? 'GET', headers: opts.headers ?? {} },
+      (stream) => {
+        let body = '';
+        stream.on('data', (b: Buffer) => (body += b.toString('utf8')));
+        stream.on('end', () => res({ status: stream.statusCode ?? 0, body }));
+      },
+    );
+    req.on('error', rej);
+    req.end(opts.body);
+  });
+}
+
+/** Polls `read` until `done` accepts its value, or the time runs out. Returns the last value. */
+async function until<T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 8_000): Promise<T> {
+  const deadline = Date.now() + ms;
+  let value = await read();
+  while (!done(value) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 150));
+    value = await read();
+  }
+  return value;
+}
 
 describe.skipIf(skipIfNotBuilt)('chiltepin studio (built bin)', () => {
   it('GET /api/meta and /api/docs describe the project', async () => {
@@ -472,4 +505,255 @@ describe.skipIf(skipIfNotBuilt)('chiltepin studio (built bin)', () => {
       await s.stop(); // stop() also asserts the clean SIGINT exit (code 0)
     }
   }, 20_000);
+});
+
+describe.skipIf(skipIfNotBuilt)('chiltepin studio — who it answers (built bin)', () => {
+  it('refuses a Host header that is a DNS name: a rebinding page cannot read or write', async () => {
+    const s = await startStudio();
+    try {
+      const evil = { Host: `evil.example:${s.port}` };
+      for (const path of ['/api/meta', '/api/docs', '/api/doc/getting-started', '/', '/site/', '/__events']) {
+        const res = await raw(s.port, { path, headers: evil });
+        expect(res.status, `GET ${path}`).toBe(403);
+        expect(res.body).not.toContain('Hello from the fixture');
+      }
+      const put = await raw(s.port, {
+        method: 'PUT',
+        path: '/api/doc/getting-started',
+        headers: { ...evil, Origin: `http://evil.example:${s.port}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'overwritten\n' }),
+      });
+      expect(put.status).toBe(403);
+      expect(readFileSync(join(s.tmp, 'docs', 'getting-started.md'), 'utf8')).toBe(FIXTURE_DOC);
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('answers localhost, a .localhost name, and IP literals', async () => {
+    const s = await startStudio();
+    try {
+      for (const host of [`localhost:${s.port}`, `app.localhost:${s.port}`, `127.0.0.1:${s.port}`, `[::1]:${s.port}`]) {
+        const res = await raw(s.port, { path: '/api/meta', headers: { Host: host } });
+        expect(res.status, `Host: ${host}`).toBe(200);
+      }
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('refuses a write whose Origin is not the studio page; accepts its own origin', async () => {
+    const s = await startStudio();
+    try {
+      const host = `localhost:${s.port}`;
+      const json = { Host: host, 'Content-Type': 'application/json' };
+      const body = JSON.stringify({ source: FIXTURE_DOC + '\nEdited.\n', baseHash: sha256(FIXTURE_DOC) });
+      for (const origin of ['https://evil.example', `http://localhost:${s.port + 1}`, 'null']) {
+        const res = await raw(s.port, {
+          method: 'PUT',
+          path: '/api/doc/getting-started',
+          headers: { ...json, Origin: origin },
+          body,
+        });
+        expect(res.status, `Origin: ${origin}`).toBe(403);
+      }
+      expect(readFileSync(join(s.tmp, 'docs', 'getting-started.md'), 'utf8')).toBe(FIXTURE_DOC);
+
+      const own = await raw(s.port, {
+        method: 'PUT',
+        path: '/api/doc/getting-started',
+        headers: { ...json, Origin: `http://${host}` },
+        body,
+      });
+      expect(own.status).toBe(200);
+      expect(readFileSync(join(s.tmp, 'docs', 'getting-started.md'), 'utf8')).toBe(FIXTURE_DOC + '\nEdited.\n');
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('refuses a body that is not application/json: a page cannot send one without a preflight', async () => {
+    const s = await startStudio();
+    try {
+      // A cross-site form or a `text/plain` fetch needs no preflight. Neither
+      // may reach the exporter (which starts Chromium) or write a doc.
+      for (const type of ['text/plain', 'application/x-www-form-urlencoded', undefined]) {
+        const headers: Record<string, string> = type !== undefined ? { 'Content-Type': type } : {};
+        const exported = await raw(s.port, {
+          method: 'POST',
+          path: '/api/export/pdf',
+          headers,
+          body: JSON.stringify({ notHtml: true }),
+        });
+        expect(exported.status, `POST with ${String(type)}`).toBe(415);
+        const put = await raw(s.port, {
+          method: 'PUT',
+          path: '/api/doc/getting-started',
+          headers,
+          body: JSON.stringify({ source: 'overwritten\n' }),
+        });
+        expect(put.status, `PUT with ${String(type)}`).toBe(415);
+      }
+      expect(readFileSync(join(s.tmp, 'docs', 'getting-started.md'), 'utf8')).toBe(FIXTURE_DOC);
+
+      // A charset parameter is still JSON.
+      const ok = await raw(s.port, {
+        method: 'PUT',
+        path: '/api/doc/getting-started',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ source: FIXTURE_DOC }),
+      });
+      expect(ok.status).toBe(200);
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('does not follow a symlink out of the docs folder, for a read or a write', async () => {
+    const secret = `top secret ${randomBytes(8).toString('hex')}`;
+    const s = await startStudio({
+      before: (tmp) => {
+        mkdirSync(join(tmp, 'outside'));
+        writeFileSync(join(tmp, 'outside', 'secret.md'), secret);
+        symlinkSync(join(tmp, 'outside'), join(tmp, 'docs', 'link'));
+      },
+    });
+    try {
+      const read = await fetch(api(s.port, '/api/doc/link%2Fsecret'));
+      expect(read.status).toBe(403);
+      expect(await read.text()).not.toContain(secret);
+
+      const write = await fetch(api(s.port, '/api/doc/link%2Fplanted'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'planted\n' }),
+      });
+      expect(write.status).toBe(403);
+      expect(existsSync(join(s.tmp, 'outside', 'planted.md'))).toBe(false);
+      expect(readFileSync(join(s.tmp, 'outside', 'secret.md'), 'utf8')).toBe(secret);
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+});
+
+describe.skipIf(skipIfNotBuilt)('chiltepin studio — what it serves stays current (built bin)', () => {
+  it('a UTF-8 byte order mark is not part of the source, and the hash agrees on read and save', async () => {
+    const s = await startStudio({
+      before: (tmp) => {
+        writeFileSync(
+          join(tmp, 'docs', 'bom.md'),
+          Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(FIXTURE_DOC, 'utf8')]),
+        );
+      },
+    });
+    try {
+      const got = (await (await fetch(api(s.port, '/api/doc/bom'))).json()) as { source: string; hash: string };
+      expect(got.source).toBe(FIXTURE_DOC);
+      expect(got.hash).toBe(sha256(FIXTURE_DOC));
+
+      const edited = FIXTURE_DOC + '\nEdited.\n';
+      const put = await fetch(api(s.port, '/api/doc/bom'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: edited, baseHash: got.hash }),
+      });
+      expect(put.status).toBe(200); // not a 409: the base hash is the one GET gave
+      expect(readFileSync(join(s.tmp, 'docs', 'bom.md'), 'utf8')).toBe(edited);
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('reads the config again when it changes: /api/meta and the built site follow', async () => {
+    const s = await startStudio();
+    try {
+      const meta = async (): Promise<{ colorScheme: string }> =>
+        (await (await fetch(api(s.port, '/api/meta'))).json()) as { colorScheme: string };
+      // The stamp on <html>: the stylesheet names the attribute too.
+      const LIGHT = /<html[^>]*data-theme="light"/;
+      expect((await meta()).colorScheme).toBe('dark');
+      expect(await (await fetch(api(s.port, '/site/getting-started.html'))).text()).not.toMatch(LIGHT);
+
+      // Re-fire the write: one that races the watcher's arming can be missed.
+      let n = 0;
+      const after = await until(
+        async () => {
+          writeFileSync(
+            join(s.tmp, 'chiltepin.config.json'),
+            `{ "docsDir": "docs", "colorScheme": "light", "n": ${String((n += 1))} }\n`,
+          );
+          await new Promise((r) => setTimeout(r, 350));
+          return meta();
+        },
+        (m) => m.colorScheme === 'light',
+      );
+      expect(after.colorScheme).toBe('light');
+      const page = await until(
+        async () => (await fetch(api(s.port, '/site/getting-started.html'))).text(),
+        (html) => LIGHT.test(html),
+      );
+      expect(page).toMatch(LIGHT);
+    } finally {
+      await s.stop();
+    }
+  }, 30_000);
+
+  it('the built site shows a save at once, with no wait for the file watcher', async () => {
+    const s = await startStudio();
+    try {
+      // Prime the cache, then save through the API and read the page right away.
+      await (await fetch(api(s.port, '/site/getting-started.html'))).text();
+      const edited = FIXTURE_DOC + '\nSaved from the studio.\n';
+      const put = await fetch(api(s.port, '/api/doc/getting-started'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: edited, baseHash: sha256(FIXTURE_DOC) }),
+      });
+      expect(put.status).toBe(200);
+      const page = await (await fetch(api(s.port, '/site/getting-started.html'))).text();
+      expect(page).toContain('Saved from the studio.');
+    } finally {
+      await s.stop();
+    }
+  }, 20_000);
+
+  it('a project with no docs folder at startup: saves and outside edits still reach the site', async () => {
+    const s = await startStudio({
+      before: (tmp) => rmSync(join(tmp, 'docs'), { recursive: true, force: true }),
+    });
+    try {
+      const save = async (slug: string, title: string): Promise<number> =>
+        (
+          await fetch(api(s.port, `/api/doc/${slug}`), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: `\`\`\`meta\ntitle: ${title}\n\`\`\`\n` }),
+          })
+        ).status;
+      const site = async (): Promise<string> => (await fetch(api(s.port, '/site/'))).text();
+
+      expect(await save('first', 'First doc')).toBe(200);
+      expect(await site()).toContain('First doc');
+      expect(await save('second', 'Second doc')).toBe(200);
+      expect(await site()).toContain('Second doc');
+
+      // The watcher started when the folder appeared: an edit from outside shows too.
+      let n = 0;
+      const html = await until(
+        async () => {
+          writeFileSync(
+            join(s.tmp, 'docs', 'third.md'),
+            `\`\`\`meta\ntitle: Third doc\n\`\`\`\n\nEdit ${String((n += 1))}.\n`,
+          );
+          await new Promise((r) => setTimeout(r, 350));
+          return site();
+        },
+        (page) => page.includes('Third doc'),
+      );
+      expect(html).toContain('Third doc');
+    } finally {
+      await s.stop();
+    }
+  }, 30_000);
 });

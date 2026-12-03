@@ -18,7 +18,15 @@
  * the page markup. This is what the studio's Site mode iframes.
  *
  * The server binds 127.0.0.1 only — it writes files, so it must never be
- * reachable from the network. `/__events` is the same SSE channel as serve's,
+ * reachable from the network. A web page must not reach it either, so every
+ * request is checked (see `handle`): the `Host` header must name this machine
+ * (`localhost`, a `.localhost` name, or an IP literal — a DNS-rebinding page
+ * arrives under its own DNS name), a write that carries an `Origin` must come
+ * from the studio's own page, and a body must be `application/json` (a type a
+ * page cannot send across origins without a preflight, which is not
+ * answered). A slug resolves inside the docs folder by its real path, so a
+ * symlink in the folder does not lead out of it.
+ * `/__events` is the same SSE channel as serve's,
  * but with typed JSON payloads: `{"type":"fs","slug","hash"}` when a doc
  * changes on disk (the studio's own writes are filtered out via a
  * recent-writes map) and `{"type":"meta"}` when config files change.
@@ -32,17 +40,19 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import open from 'open';
 import { parseDocument, validateDocument } from 'chiltepin-core';
 import { loadConfig } from '../io/config.js';
-import { loadDocs } from '../io/files.js';
+import { loadDocs, stripBom } from '../io/files.js';
 import { toPdf } from '../io/pdf.js';
 import { cliVersion } from '../io/version.js';
 import { createDocsWatcher, createConfigWatcher } from '../io/watch.js';
 import { buildSite, type SiteDoc, type SitePage } from './site.js';
+import { createLazyCache } from './siteCache.js';
 
 /** Inputs to {@link runStudio}. */
 interface StudioOptions {
@@ -101,11 +111,33 @@ type DocPathResult =
   | { readonly kind: 'forbidden' }; // escapes the docs dir → 403
 
 /**
+ * The real location of `abs`: its nearest existing ancestor with every
+ * symlink resolved, plus the rest of the path as written (a file that a PUT
+ * is about to create has no real path of its own yet).
+ */
+function realPathOf(abs: string): string {
+  const rest: string[] = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      return join(realpathSync(cur), ...rest);
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return abs;
+      rest.unshift(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
  * Decodes a slug (may contain `/`) and resolves it under the docs dir.
  * SECURITY: the resolved path must stay inside `docsDirAbs` — `..` segments,
- * encoded or not, are rejected before any file I/O happens.
+ * encoded or not, are rejected before any file I/O happens. The same test
+ * then runs on real paths, so a symlink inside the docs folder cannot lead a
+ * read or a write out of it.
  */
-function resolveDocPath(docsDirAbs: string, remainder: string): DocPathResult {
+export function resolveDocPath(docsDirAbs: string, remainder: string): DocPathResult {
   let slug: string;
   try {
     slug = decodeURIComponent(remainder);
@@ -115,7 +147,38 @@ function resolveDocPath(docsDirAbs: string, remainder: string): DocPathResult {
   if (slug === '') return { kind: 'bad' };
   const abs = resolve(join(docsDirAbs, slug + '.md'));
   if (!abs.startsWith(docsDirAbs + sep)) return { kind: 'forbidden' };
+  if (!realPathOf(abs).startsWith(realPathOf(docsDirAbs) + sep)) return { kind: 'forbidden' };
   return { kind: 'ok', slug, abs };
+}
+
+/**
+ * True when a `Host` header names this machine directly: `localhost`, a name
+ * under `.localhost`, or an IP literal (v4, or v6 in brackets), with or
+ * without a port. A page that reaches the server by DNS rebinding sends its
+ * own DNS name here, so any other name is refused.
+ */
+export function isLocalHostHeader(host: string | undefined): boolean {
+  if (host === undefined) return false;
+  const h = host.trim().toLowerCase();
+  const v6 = /^\[([0-9a-f:.]+)\](?::\d+)?$/.exec(h);
+  if (v6 !== null) return isIP(v6[1] ?? '') === 6;
+  const name = h.replace(/:\d+$/, '');
+  return name === 'localhost' || name.endsWith('.localhost') || isIP(name) === 4;
+}
+
+/** True when an `Origin` header names the same host and port as the `Host` header. */
+export function isSameOrigin(origin: string, host: string): boolean {
+  try {
+    return new URL(origin).host === host.trim().toLowerCase();
+  } catch {
+    return false; // `null` (a sandboxed page), or not a URL
+  }
+}
+
+/** True when the request body is declared as JSON. */
+function isJsonBody(req: IncomingMessage): boolean {
+  const type = (req.headers['content-type'] ?? '').split(';')[0] ?? '';
+  return type.trim().toLowerCase() === 'application/json';
 }
 
 /** File extension → Content-Type for the bundled studio assets. */
@@ -147,8 +210,12 @@ const FALLBACK_HTML =
  * process alive.
  */
 export async function runStudio(opts: StudioOptions): Promise<void> {
-  const config = await loadConfig(opts.cwd);
-  const docsDirAbs = resolve(opts.cwd, config.docsDir);
+  // Both follow the config file: `onMetaEvent` reads it again when it changes.
+  let config = await loadConfig(opts.cwd);
+  let docsDirAbs = resolve(opts.cwd, config.docsDir);
+  /** A doc's source as the studio serves and hashes it: no byte order mark, LF line ends. */
+  const readSource = async (abs: string): Promise<string> =>
+    normalizeLf(stripBom(await readFile(abs, 'utf8')));
   /** slug → hash of the studio's own last write, so its fs echo isn't rebroadcast. */
   const recentWrites = new Map<string, string>();
 
@@ -167,10 +234,8 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
   // Lazy: nothing is rendered until the first /site request; after that the
   // page map is reused until a docs/config fs event invalidates it. A rebuild
   // that throws (e.g. a half-saved doc) keeps serving the last good site.
-  let sitePages: ReadonlyMap<string, SitePage> | null = null; // last good build
-  let siteFresh = false; // false = rebuild before the next /site response
-  let siteBuild: Promise<ReadonlyMap<string, SitePage>> | null = null;
-
+  // A change that lands during a build never leaves the old pages marked
+  // fresh (see `siteCache.ts`).
   const rebuildSite = async (): Promise<ReadonlyMap<string, SitePage>> => {
     const files = await loadDocs([`${config.docsDir}/**/*.md`], opts.cwd, config.docsDir);
     const docs: SiteDoc[] = files.map((f) => ({
@@ -188,28 +253,9 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
     return next;
   };
 
-  const getSitePages = (): Promise<ReadonlyMap<string, SitePage>> => {
-    if (siteFresh && sitePages !== null) return Promise.resolve(sitePages);
-    siteBuild ??= rebuildSite()
-      .then((pages) => {
-        sitePages = pages;
-        siteFresh = true;
-        return pages;
-      })
-      .catch((err: unknown) => {
-        // Keep the last good site on a bad save; only fail with nothing built.
-        if (sitePages !== null) return sitePages;
-        throw err;
-      })
-      .finally(() => {
-        siteBuild = null;
-      });
-    return siteBuild;
-  };
-
-  const invalidateSite = (): void => {
-    siteFresh = false;
-  };
+  const siteCache = createLazyCache(rebuildSite);
+  const getSitePages = (): Promise<ReadonlyMap<string, SitePage>> => siteCache.get();
+  const invalidateSite = (): void => siteCache.invalidate();
 
   // ── SSE ────────────────────────────────────────────────────────────────────
   const sseClients = new Set<ServerResponse>();
@@ -239,7 +285,7 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
       const slug = relative(docsDirAbs, abs).split(sep).join('/').replace(/\.md$/i, '');
       let hash: string | undefined;
       try {
-        hash = hashOf(normalizeLf(await readFile(abs, 'utf8')));
+        hash = hashOf(await readSource(abs));
       } catch {
         /* deleted or unreadable → event without a hash; the client refetches */
       }
@@ -264,12 +310,29 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
   const onMetaEvent = (): void => {
     if (metaDebounce !== undefined) clearTimeout(metaDebounce);
     metaDebounce = setTimeout(() => {
-      invalidateSite(); // config changes can reshape every site page
-      broadcast({ type: 'meta' });
+      void (async () => {
+        try {
+          const next = await loadConfig(opts.cwd);
+          const nextDocs = resolve(opts.cwd, next.docsDir);
+          if (nextDocs !== docsDirAbs) {
+            // A new docs folder: watch it, and forget what the old one held.
+            docsWatcher.close();
+            docsDirAbs = nextDocs;
+            docsWatcher = createDocsWatcher(docsDirAbs, onDocsEvent);
+            pendingPaths.clear();
+            docListCache.clear();
+          }
+          config = next;
+        } catch {
+          /* a config that does not load: keep the last one that did */
+        }
+        invalidateSite(); // config changes can reshape every site page
+        broadcast({ type: 'meta' });
+      })();
     }, DEBOUNCE_MS);
   };
 
-  const docsWatcher = createDocsWatcher(docsDirAbs, onDocsEvent);
+  let docsWatcher = createDocsWatcher(docsDirAbs, onDocsEvent);
   const configWatcher = createConfigWatcher(opts.cwd, onMetaEvent);
 
   // ── API routes ─────────────────────────────────────────────────────────────
@@ -329,8 +392,7 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
       sendJson(res, 404, { error: 'document not found' });
       return;
     }
-    const [raw, st] = await Promise.all([readFile(abs, 'utf8'), stat(abs)]);
-    const source = normalizeLf(raw);
+    const [source, st] = await Promise.all([readSource(abs), stat(abs)]);
     sendJson(res, 200, { source, hash: hashOf(source), mtimeMs: st.mtimeMs });
   };
 
@@ -372,7 +434,7 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
       // Update path: clients should always send baseHash here; omitting it
       // overwrites unconditionally (the documented creation path degenerates
       // to last-writer-wins).
-      const currentSource = normalizeLf(await readFile(abs, 'utf8'));
+      const currentSource = await readSource(abs);
       const currentHash = hashOf(currentSource);
       if (baseHash !== undefined && baseHash !== currentHash && !force) {
         sendJson(res, 409, { currentHash, currentSource });
@@ -394,6 +456,11 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
 
     const hash = hashOf(source);
     recentWrites.set(slug, hash);
+    // The built site is stale now. The watcher says so too, but about 150 ms
+    // later — and not at all when this write created the docs folder, so
+    // start the watch if it was waiting for the folder.
+    invalidateSite();
+    docsWatcher.resync();
     const st = await stat(abs);
     sendJson(res, 200, { hash, mtimeMs: st.mtimeMs });
   };
@@ -506,6 +573,27 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
     const pathname = q === -1 ? rawUrl : rawUrl.slice(0, q);
     const query = new URLSearchParams(q === -1 ? '' : rawUrl.slice(q + 1));
 
+    // SECURITY: who is asking. The loopback bind stops other machines; these
+    // two checks stop a web page in the user's own browser.
+    const host = req.headers.host;
+    if (!isLocalHostHeader(host)) {
+      return sendJson(res, 403, {
+        error:
+          'The studio answers only to localhost or an IP address. Open the address that `chiltepin studio` prints.',
+      });
+    }
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !isSameOrigin(origin, host ?? '')) {
+        return sendJson(res, 403, {
+          error: 'The request comes from another origin. The studio accepts a write only from its own page.',
+        });
+      }
+    }
+    /** 415 for a body that is not declared as JSON (see the file header). */
+    const notJson = (): void =>
+      sendJson(res, 415, { error: 'Send the body with the header `Content-Type: application/json`.' });
+
     if (method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
@@ -534,6 +622,7 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
     }
     if (pathname === '/api/export/pdf') {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+      if (!isJsonBody(req)) return notJson();
       return handleExportPdf(req, res);
     }
     if (pathname.startsWith('/api/doc/')) {
@@ -542,6 +631,7 @@ export async function runStudio(opts: StudioOptions): Promise<void> {
       if (hit.kind === 'forbidden') return sendJson(res, 403, { error: 'forbidden' });
       if (method === 'GET') return handleDocGet(res, hit.abs);
       if (method === 'PUT') {
+        if (!isJsonBody(req)) return notJson();
         return handleDocPut(req, res, hit.slug, hit.abs, query.get('force') === '1');
       }
       return sendJson(res, 405, { error: 'method not allowed' });

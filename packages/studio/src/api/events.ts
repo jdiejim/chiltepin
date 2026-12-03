@@ -30,18 +30,35 @@ function parseServerEvent(data: string): ServerEvent | null {
 }
 
 /**
+ * Tells a stream's first connect from its reconnects: the returned function
+ * answers `false` the first time it is called and `true` every time after.
+ * `EventSource` fires the same `open` event for both, and only a reconnect
+ * means events were missed while the stream was down.
+ */
+export function reconnectDetector(): () => boolean {
+  let opened = false;
+  return () => {
+    const again = opened;
+    opened = true;
+    return again;
+  };
+}
+
+/**
  * Subscribes to `/__events` for the lifetime of the component.
  *
  * @param onEvent - Called for every parsed server event.
  * @param onConnect - Called on every (re)connect of the stream — the moment
  *   to re-check server state that may have changed while disconnected (e.g.
- *   the studio version, for the stale-tab guard).
+ *   the studio version, for the stale-tab guard). `again` is false for the
+ *   first connect and true for every reconnect: only a RE-connect means
+ *   events were missed.
  * @param enabled - False when there is no server behind the documents (the
  *   hosted studio), where subscribing would retry a 404 forever.
  */
 export function useServerEvents(
   onEvent: (ev: ServerEvent) => void,
-  onConnect?: () => void,
+  onConnect?: (again: boolean) => void,
   enabled = true,
 ): void {
   const handler = useRef(onEvent);
@@ -51,7 +68,8 @@ export function useServerEvents(
   useEffect(() => {
     if (!enabled) return;
     const es = new EventSource('/__events');
-    es.onopen = () => connect.current?.();
+    const again = reconnectDetector();
+    es.onopen = () => connect.current?.(again());
     es.onmessage = (msg: MessageEvent<string>) => {
       const ev = parseServerEvent(msg.data);
       if (ev !== null) handler.current(ev);

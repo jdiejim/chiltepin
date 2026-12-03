@@ -83,8 +83,6 @@ export interface AuditRecommendation {
   readonly confidence: 'high' | 'medium' | 'low';
   /** Real files from the evidence. */
   readonly citations: readonly string[];
-  /** Nearest `chiltepin new` template name, when one fits. */
-  readonly template?: string;
 }
 
 /** The full `chiltepin audit --json` payload — schema version 1. */

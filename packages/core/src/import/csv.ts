@@ -25,6 +25,7 @@ import {
 } from 'yaml';
 import type { BlockDataMap } from '../blocks/schemas.js';
 import { type StatusColor } from '../blocks/schemas.js';
+import { own } from '../own.js';
 
 // ─── diagnostics ─────────────────────────────────────────────────────────────
 
@@ -271,9 +272,16 @@ function numericValue(raw: string): number | undefined {
   return Number(t);
 }
 
-/** A table/statustable cell: numeric-looking fields become numbers. */
+/**
+ * A table/statustable cell: a numeric-looking field becomes a number only
+ * when the number prints back as the same text. `1.10`, `2.0` and a
+ * 20-digit id are text a reader must see as written: the number `1.1`, `2`
+ * or `12345678901234567000` is a different value on the page. A chart series
+ * takes {@link numericValue} as it is, where only the magnitude counts.
+ */
 function toCell(raw: string): string | number {
-  return numericValue(raw) ?? raw;
+  const n = numericValue(raw);
+  return n !== undefined && String(n) === raw.trim() ? n : raw;
 }
 
 /** Column labels from a header record; blank headers become `Column N`. */
@@ -484,7 +492,7 @@ function detectStatusColumn(
       const v = (row[c] ?? '').trim().toLowerCase();
       if (v === '') continue;
       distinct.add(v);
-      if (!(v in STATUS_COLOR_MAP)) {
+      if (!Object.hasOwn(STATUS_COLOR_MAP, v)) {
         known = false;
         break;
       }
@@ -583,7 +591,7 @@ export function csvToStatustable(
   });
   let fallback = 0;
   const statuses = [...seen.values()].map((label) => {
-    const color = STATUS_COLOR_MAP[label.toLowerCase()];
+    const color = own(STATUS_COLOR_MAP, label.toLowerCase());
     return { label, color: color ?? cycle(FALLBACK_STATUS_COLORS, fallback++) };
   });
 

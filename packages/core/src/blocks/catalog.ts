@@ -13,7 +13,7 @@ export const BLOCK_TEMPLATES: Record<BlockType, string> = {
   callout:
     '```callout\ntone: warn\ntitle: Replays past 48 hours bill twice\nbody: Replay only gaps younger than 48 hours. Older trips are already on an invoice.\n```\n',
   table:
-    '```table\ncolumns:\n  - Endpoint\n  - { label: p95, type: num, unit: ms }\n  - { label: Cached, type: check }\nrows:\n  - ["`GET /orders/{id}`", 38, yes]\n  - ["`POST /captures`", 120, no]\n  - ["`GET /orders`", 1240, partial]\nnote: Cached means the CDN layer answers; p95 is measured client side.\n```\n',
+    '```table\ncolumns:\n  - Endpoint\n  - { label: p95, type: num, unit: ms, highlight: true }\n  - { label: Cached, type: check }\nrows:\n  - ["`GET /orders/{id}`", 38, yes]\n  - ["`POST /captures`", 120, no]\n  - ["`GET /orders`", 1240, partial]\nnote: Cached means the CDN layer answers; p95 is measured client side.\n```\n',
   sequence:
     '```sequence\nid: seq-place-order\nactors:\n  - { id: web, name: checkout-web }\n  - { id: api, name: orders-api }\nmessages:\n  - web -> +api: POST /orders\n  - alt: stock reserved\n  - api --> web: 201 Created\n  - else: out of stock\n  - api --> -web: 409 Conflict\n  - end\n```\n',
   erd:
@@ -51,7 +51,7 @@ export const BLOCK_TEMPLATES: Record<BlockType, string> = {
   journey:
     '```journey\ntitle: Onboarding journey\nstages:\n  - { label: Discover }\n  - { label: Sign up }\n  - { label: Activate }\n  - { label: Pay }\nrows:\n  - { label: Touchpoint, cells: [Landing, Form, Email, Checkout] }\n  - { label: Friction, cells: [Low, Med, Low, Med] }\nemotion: [0.7, 0.4, 0.6, 0.8]\n```\n',
   gantt:
-    '```gantt\ntitle: Orders store migration\nperiods: [Q1, Q2, Q3, Q4]\ntasks:\n  - { label: Schema design, start: 0, span: 1, kind: done }\n  - { label: Dual write and backfill, start: 1, span: 2, kind: active }\n  - { label: Read cutover, start: 3, span: 1 }\n  - { label: Old table dropped, start: 3, span: 1, kind: milestone }\n```\n',
+    '```gantt\ntitle: Orders store migration\nperiods: [Jun, Jul, Aug, Sep, Oct, Nov]\nnow: 2.5\nlegend:\n  - { id: core, label: Shared store work }\n  - { id: team, label: Team cutover, hue: blue, style: dashed }\nbands:\n  - { start: 5, span: 1, label: Freeze }\nmilestones:\n  - { at: 3, label: Reads move to the new store }\ntasks:\n  - { label: Store, group: true }\n  - { label: Schema design, start: 0, span: 1, kind: done }\n  - { label: Dual write and backfill, start: 1, span: 2, kind: active, note: 480M rows }\n  - { label: Read cutover, start: 3, span: 1, cat: core }\n  - { label: Teams, group: true }\n  - { label: Checkout reads, start: 3, span: 2, cat: team }\n  - { label: Returns reads, start: 4, span: 1, cat: team }\n```\n',
   graph:
     '```graph\ntitle: Dijkstra from the depot — after two visits\nnodes:\n  - { id: depot, col: 1, row: 1, label: Depot, state: visited }\n  - { id: north, col: 2, row: 1, label: North hub, state: visited }\n  - { id: south, col: 2, row: 2, label: South hub, state: frontier }\n  - { id: port, col: 3, row: 1, label: Port, state: frontier }\nedges:\n  - { from: depot, to: north, weight: 4 }\n  - { from: depot, to: south, weight: 6 }\n  - { from: north, to: port, weight: 5 }\n  - { from: south, to: port, weight: 2, dir: undirected }\n```\n',
   quadrant:
@@ -101,7 +101,7 @@ export const BLOCK_TEMPLATES: Record<BlockType, string> = {
   chart:
     '```chart\ntitle: p95 latency by week\nkind: line\nunit: ms\nlabels: [W1, W2, W3, W4]\nseries:\n  - { label: /orders, values: [240, 220, 185, 150] }\n  - { label: /search, values: [310, 285, 260, 230] }\n```\n',
   figure:
-    '```figure\nsrc: https://example.com/architecture.png\nalt: The deployment topology\ncaption: "The production topology: CDN, gateway, and two service tiers."\nwidth: 560\n```\n',
+    '```figure\nsrc: https://example.com/checkout.png\nalt: The checkout screen with a saved card and the order summary\ncaption: "Checkout on a phone, before the shopper pays."\nwidth: 560\ncallouts:\n  - { x: 30, y: 28, title: Saved card, body: Preselected when the shopper has one }\n  - { x: 68, y: 64, title: Order summary, body: Totals update on every change }\n```\n',
   steps:
     '```steps\ntitle: Deploy a hotfix\nitems:\n  - title: Branch from main\n    body: Hotfixes always branch from the latest main.\n    code: git checkout -b hotfix/fix-retry main\n    lang: bash\n  - title: Ship the fix\n    body: Commit and push; CI runs the full suite.\n    code: git push -u origin hotfix/fix-retry\n    lang: bash\n    note: CI must be green before the next step.\n  - title: Tag and deploy\n    code: git tag v1.4.1 && git push --tags\n    lang: bash\n```\n',
   faq:
@@ -222,6 +222,8 @@ export const BLOCK_TEMPLATES: Record<BlockType, string> = {
     '```chevrons\ntitle: Incident lifecycle\ncurrent: 3\nsteps:\n  - { label: Detect, desc: alert fires }\n  - { label: Triage, desc: severity + owner }\n  - { label: Mitigate, desc: stop the bleeding }\n  - { label: Resolve, desc: root cause fixed }\n  - { label: Review, desc: postmortem in 5 days }\n```\n',
   roadmap:
     '```roadmap\ntitle: Platform roadmap 2026\nperiods: [Q1, Q2, Q3, Q4]\nnow: Q3\nthemes: [Reliability, Developer experience, Cost]\nitems:\n  - { label: Multi-region Postgres, theme: Reliability, from: Q1, to: Q2, status: done }\n  - { label: Chaos game days, theme: Reliability, from: Q3, status: current }\n  - { label: Preview envs per PR, theme: Developer experience, from: Q2, to: Q3, status: current }\n  - { label: Golden-path templates, theme: Developer experience, from: Q4, status: next }\n  - { label: Spot instances for batch, theme: Cost, from: Q2, status: done }\n  - { label: Egress cut 30%, theme: Cost, from: Q3, to: Q4, status: risk }\n```\n',
+  exhibit:
+    '```exhibit\ntag: Draft · for review\ncols: [5, auto, 7]\nlegend:\n  - { id: ai, label: A model reasons, hue: violet, mark: ai }\n  - { id: code, label: Code decides }\npanels:\n  - eyebrow: What the assistant does\n    h: 2\n    cards:\n      - { icon: search, title: Explain, body: Finds why an order failed, cat: ai }\n      - { icon: chart, title: Forecast, body: "Projects next week\'s load", cat: ai }\n      - { icon: refresh, title: Retry, body: Replays a failed webhook, cat: code }\n    note: Every change is a draft until a person saves it.\n  - arrow: right\n    h: 2\n  - eyebrow: What keeps it safe\n    layout: grid\n    cols: 2\n    cards:\n      - { num: "01", title: Read-only tools, body: The agent cannot write to the ledger, cat: code }\n      - { num: "02", title: Traced answers, body: Every number links to a query result, cat: code }\n      - { num: "03", title: Staged changes, body: A change waits for a person to save it, tone: focus }\n      - { num: "04", title: Hard budgets, body: Each request stops at 20 tool calls, cat: code }\n  - tone: dark\n    kicker: One harness\n    title: All four controls in one place, for every team\n    chips: [Guarded, Traced, Approved]\ntakeaway: The model proposes; code checks every number; a person saves the change.\nsource: "Source: platform design review, Oct 2026."\n```\n',
 };
 
 /**
@@ -394,6 +396,7 @@ export const BLOCK_FAMILY: Record<BlockType, BlockFamily> = {
   threatmodel: 'quality',
   chevrons: 'planning',
   roadmap: 'planning',
+  exhibit: 'narrative',
 };
 
 /** The block types of one family, in {@link BLOCK_TYPES} (registry) order. */
@@ -514,6 +517,7 @@ export const BLOCK_LABELS: Record<BlockType, string> = {
   threatmodel: 'Threat model',
   chevrons: 'Process chevrons',
   roadmap: 'Roadmap',
+  exhibit: 'Composed exhibit',
 };
 
 /** One-line "what it's for" per block, keyed exhaustively by {@link BlockType}. */
@@ -539,7 +543,7 @@ export const BLOCK_DESCRIPTIONS: Record<BlockType, string> = {
   state: 'A state machine — states + event transitions.',
   dfd: 'Data-flow — processes, external entities, and datastores.',
   journey: 'A user journey across stages, with an emotion curve.',
-  gantt: 'A schedule — task bars across date columns.',
+  gantt: 'A schedule — task bars across date columns, with workstreams, freezes, milestones, and today.',
   graph: 'A generic node-link graph with colour-cycled groups.',
   quadrant: 'A 2×2 matrix (e.g. effort vs impact) with plotted items.',
   swimlane: 'Who does which step, in what order — one lane per owner, columns from the links, phase bands.',
@@ -565,7 +569,7 @@ export const BLOCK_DESCRIPTIONS: Record<BlockType, string> = {
   gallery: 'A responsive grid of cards — code snippets or notes (e.g. a bug gallery or comparison).',
   chart:
     'A data chart — bar / line / area / scatter / donut / pie / gauge / radar / waterfall / funnel / histogram / bell / boxplot / pareto / bullet / dumbbell, pure SVG, series coloured by accent.',
-  figure: 'An image with a caption in a bordered card (optional pixel width cap).',
+  figure: 'An image with a caption in a bordered card; numbered callouts can point at its parts.',
   steps: 'A numbered how-to / runbook stepper — title, body, command, note per step.',
   faq: 'Q&A accordions — native details/summary, no JavaScript.',
   envelope: 'Back-of-envelope capacity math — assumptions, derivation rows, a highlighted bottom line.',
@@ -672,4 +676,6 @@ export const BLOCK_DESCRIPTIONS: Record<BlockType, string> = {
     'A process chevron strip — N steps left to right with the current one highlighted and a line of detail under each.',
   roadmap:
     'A roadmap — themes as rows, periods as columns, items as status-tinted chips spanning their periods, with a "now" rule.',
+  exhibit:
+    'A composed slide — panels on a grid, each holding one primitive (cards, a matrix, phase columns, a hub, any block), joined by arrows and brackets, with a legend, a takeaway bar, and a status tag.',
 };

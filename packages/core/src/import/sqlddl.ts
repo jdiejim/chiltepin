@@ -107,7 +107,11 @@ function tokenize(sql: string): Token[] {
       i = k + 1;
       continue;
     }
-    if (ch === '"' || ch === '`' || ch === '[') {
+    // `[x]` quotes an identifier (SQL Server) where a name starts. Directly
+    // after a type name, a `)` or a `]` it is an array: `text[]`, `int[3]`,
+    // `numeric(10,2)[]`, `ARRAY[1,2]`. Those brackets stay punctuation.
+    const arrayBracket = ch === '[' && (sql[i + 1] === ']' || /[\w$)\]"]/.test(sql[i - 1] ?? ''));
+    if (ch === '"' || ch === '`' || (ch === '[' && !arrayBracket)) {
       const close = ch === '[' ? ']' : ch;
       let k = i + 1;
       let s = '';
@@ -227,14 +231,14 @@ class Cur {
   }
 }
 
-/** Splits inner tokens on top-level commas. */
+/** Splits inner tokens on top-level commas (outside `( … )` and array `[ … ]`). */
 function splitCommas(tokens: readonly Token[]): Token[][] {
   const out: Token[][] = [];
   let cur: Token[] = [];
   let depth = 0;
   for (const t of tokens) {
-    if (t.kind === 'punct' && t.text === '(') depth++;
-    if (t.kind === 'punct' && t.text === ')') depth--;
+    if (t.kind === 'punct' && (t.text === '(' || t.text === '[')) depth++;
+    if (t.kind === 'punct' && (t.text === ')' || t.text === ']')) depth--;
     if (t.kind === 'punct' && t.text === ',' && depth === 0) {
       out.push(cur);
       cur = [];
@@ -433,8 +437,63 @@ function parseColumn(ctx: Ctx, entity: SchemaEntity, c: Cur): string | undefined
   return undefined;
 }
 
+/** SQL type words: after `LIKE`, one of these is a column type, not a table to copy. */
+const TYPE_WORDS = new Set([
+  'TEXT', 'INT', 'INTEGER', 'BIGINT', 'SMALLINT', 'TINYINT', 'BOOLEAN', 'BOOL', 'REAL', 'FLOAT', 'DOUBLE',
+  'NUMERIC', 'DECIMAL', 'VARCHAR', 'CHAR', 'DATE', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ', 'DATETIME', 'UUID',
+  'JSON', 'JSONB', 'BLOB', 'BYTEA', 'SERIAL', 'BIGSERIAL',
+]);
+
+/**
+ * True when the tokens at the cursor read as an index definition, the cursor
+ * past its `KEY` / `INDEX` word: `(cols)`, `name (cols)` or `name USING …`.
+ * A column named `key` or `index` has a type there: `key text`, `key
+ * varchar(255)` (a length, not a column list), `index integer`.
+ */
+function indexFollows(c: Cur): boolean {
+  if (c.isPunct('(')) return true;
+  const name = c.peek();
+  if (name === undefined || (name.kind !== 'ident' && name.kind !== 'quoted')) return false;
+  if (c.isKw('USING', 1)) return true;
+  if (!c.isPunct('(', 1)) return false;
+  const first = c.peek(2);
+  return first !== undefined && (first.kind === 'ident' || first.kind === 'quoted');
+}
+
+/**
+ * True when the item is a column whose NAME is a word that also starts a
+ * table constraint. `key`, `index`, `period`, `like` and `check` are legal
+ * column names in PostgreSQL or SQLite; the tokens after the word decide.
+ */
+function namesAColumn(c: Cur): boolean {
+  if (c.isKw('KEY') || c.isKw('INDEX')) {
+    c.i++;
+    const index = indexFollows(c);
+    c.i--;
+    return !index;
+  }
+  if (c.isKw('FULLTEXT') || c.isKw('SPATIAL')) {
+    const word = c.isKw('KEY', 1) || c.isKw('INDEX', 1) ? 2 : 1;
+    c.i += word;
+    const index = indexFollows(c);
+    c.i -= word;
+    return !index;
+  }
+  if (c.isKw('CHECK')) return !c.isPunct('(', 1);
+  if (c.isKw('EXCLUDE')) return !c.isPunct('(', 1) && !c.isKw('USING', 1);
+  if (c.isKw('PERIOD')) return !c.isKw('FOR', 1);
+  if (c.isKw('LIKE')) {
+    // `LIKE parent [INCLUDING ALL]` copies a table; `like boolean NOT NULL` is a column.
+    const after = c.peek(2);
+    const copies = after === undefined || c.isKw('INCLUDING', 2) || c.isKw('EXCLUDING', 2) || c.isPunct('.', 2);
+    return !copies || TYPE_WORDS.has((c.peek(1)?.text ?? '').toUpperCase());
+  }
+  return false;
+}
+
 /** A table-level constraint item; returns false when the item is not one (a column follows). */
 function parseTableConstraint(ctx: Ctx, entity: SchemaEntity, c: Cur, line: number): boolean {
+  if (namesAColumn(c)) return false;
   if (c.eatKw('CONSTRAINT')) c.name();
   if (c.eatKw('PRIMARY', 'KEY')) {
     if (!c.isPunct('(')) c.name();
@@ -445,6 +504,7 @@ function parseTableConstraint(ctx: Ctx, entity: SchemaEntity, c: Cur, line: numb
     c.next();
     if (c.isKw('KEY') || c.isKw('INDEX')) c.next();
     if (!c.isPunct('(')) c.name();
+    if (c.eatKw('USING')) c.next(); // `UNIQUE KEY name USING BTREE (cols)`
     const cols = columnList(c.parens());
     if (cols.length === 1 && cols[0] !== undefined) touchColumn(entity, cols[0]).unique = true;
     else entity.indexes.push({ columns: cols, unique: true });
@@ -465,6 +525,7 @@ function parseTableConstraint(ctx: Ctx, entity: SchemaEntity, c: Cur, line: numb
   if (c.isKw('KEY') || c.isKw('INDEX')) {
     c.next();
     if (!c.isPunct('(')) c.name();
+    if (c.eatKw('USING')) c.next(); // `KEY name USING BTREE (cols)`
     const cols = columnList(c.parens());
     if (cols.length === 1 && cols[0] !== undefined) touchColumn(entity, cols[0]).index = true;
     else entity.indexes.push({ columns: cols });

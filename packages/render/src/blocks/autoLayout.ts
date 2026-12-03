@@ -50,6 +50,20 @@ export function autoDir<D extends { readonly dir?: 'LR' | 'TB' | undefined }, R>
   return svgWidth(markup(tb)) < wLR ? tb : lr;
 }
 
+/** Marks a node id that goes into dagre under another key (never `\x00` or `\x01`: dagre's own). */
+const DAGRE_ESC = '\u0002';
+
+/**
+ * The key a node id takes inside dagre. dagre keeps its nodes in plain
+ * objects, so an empty id, or one that names a member of `Object.prototype`
+ * (`constructor`, `toString`, `__proto__`), breaks its bookkeeping and the
+ * layout throws. Those ids go in under an escaped key; every other id goes
+ * in as written, so no existing layout moves. Two ids never share a key.
+ */
+export function dagreKey(id: string): string {
+  return id === '' || id in Object.prototype || id.startsWith(DAGRE_ESC) ? `${DAGRE_ESC}${id}` : id;
+}
+
 interface HasGrid {
   readonly id: string;
   readonly col?: number | undefined;
@@ -167,16 +181,16 @@ function autoGrid(
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir, nodesep: 16, ranksep: 16, marginx: 0, marginy: 0 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const id of ids) g.setNode(id, { width: 10, height: 10 });
+  for (const id of ids) g.setNode(dagreKey(id), { width: 10, height: 10 });
   edges.forEach((e, i) => {
     if (e.from === e.to || !idSet.has(e.from) || !idSet.has(e.to)) return;
-    if (back.has(i)) g.setEdge(e.to, e.from);
-    else g.setEdge(e.from, e.to);
+    if (back.has(i)) g.setEdge(dagreKey(e.to), dagreKey(e.from));
+    else g.setEdge(dagreKey(e.from), dagreKey(e.to));
   });
   dagre.layout(g);
 
   const pos = ids.map((id) => {
-    const n = g.node(id) as { x?: number; y?: number } | undefined;
+    const n = g.node(dagreKey(id)) as { x?: number; y?: number } | undefined;
     return { id, x: Math.round(n?.x ?? 0), y: Math.round(n?.y ?? 0) };
   });
   const rankOf = (p: { x: number; y: number }): number => (rankdir === 'TB' ? p.y : p.x);

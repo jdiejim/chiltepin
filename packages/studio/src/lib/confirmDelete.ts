@@ -14,6 +14,24 @@ import {
   valueAt,
 } from '../direct/paths.js';
 import { isPristineRow } from '../form/keyboard.js';
+import { isEditableTarget } from './dom.js';
+
+/**
+ * What a key means to the open delete popover: Esc cancels, a second ⌫
+ * confirms (the keyboard fast path), anything else is not its business.
+ *
+ * ⌫ pressed INSIDE a text field is typing, not a confirmation — the popover
+ * is not modal, so focus can be in the rail search or an editor while it is
+ * up, and deleting a character there must never delete the block.
+ */
+export function confirmKeyAction(e: {
+  readonly key: string;
+  readonly target: EventTarget | null;
+}): 'cancel' | 'confirm' | null {
+  if (e.key === 'Escape') return 'cancel';
+  if (e.key !== 'Backspace' && e.key !== 'Delete') return null;
+  return isEditableTarget(e.target) ? null : 'confirm';
+}
 
 /**
  * Whether deleting the whole segment is destructive. Empty prose and a typed

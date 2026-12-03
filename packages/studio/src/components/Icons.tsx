@@ -184,3 +184,13 @@ export function IconImport({ size = 14 }: IconProps): JSX.Element {
     </svg>
   );
 }
+
+/** The sidebar toggle: a panel with its left column marked. */
+export function IconSidebar({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <svg {...svgProps(size)}>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M6.5 3v10" />
+    </svg>
+  );
+}

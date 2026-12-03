@@ -53,6 +53,20 @@ describe('saveDoc', () => {
     expect(res).toEqual({ ok: false, conflict: { currentHash: 'hX', currentSource: 'theirs' } });
   });
 
+  it('reports a file gone from disk as `missing`, never as a conflict with no source', async () => {
+    // What `chiltepin studio` answers when the doc was deleted or renamed.
+    mockFetch(409, { error: 'file no longer exists on disk (use ?force=1 to recreate)' });
+    const res = await saveDoc('guide', 'src', 'h1');
+    expect(res).toEqual({ ok: false, missing: true });
+  });
+
+  it('reads a 409 with half a conflict as `missing` too', async () => {
+    mockFetch(409, { currentHash: 'hX' });
+    expect(await saveDoc('guide', 'src', 'h1')).toEqual({ ok: false, missing: true });
+    mockFetch(409, null);
+    expect(await saveDoc('guide', 'src', 'h1')).toEqual({ ok: false, missing: true });
+  });
+
   it('appends ?force=1 when forcing', async () => {
     const fn = mockFetch(200, { hash: 'h3', mtimeMs: 3 });
     await saveDoc('guide', 'src', 'stale', true);

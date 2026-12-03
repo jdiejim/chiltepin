@@ -23,7 +23,8 @@ import { escapeHtml } from './escape.js';
  *   entity-escaped. This also matches Chiltepin's house rule: express structure
  *   through blocks, never raw HTML.
  * - Link / image hrefs with `javascript:`, `data:`, or `vbscript:` schemes are
- *   rewritten to `#` (see {@link safeUrl}).
+ *   rewritten to `#` (see {@link safeUrl}), and every href is escaped for its
+ *   attribute, so a `"` in a target cannot open a second attribute.
  * - The inline styling forms (core `inline.ts`) add no way in: `==text==`
  *   becomes `<mark>`, `[text]{.class}` maps an ALLOWED class to a class the
  *   renderer owns (an unknown one leaves plain text), and `:name:` draws a
@@ -35,10 +36,21 @@ import { escapeHtml } from './escape.js';
  */
 
 import { Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
-import { safeUrl } from './sanitize.js';
+import { decodeCharRefs, safeUrl } from './sanitize.js';
 import { inlineIconSvg } from './svg/icons.js';
 
 const marked = new Marked({ gfm: true, breaks: false });
+
+/**
+ * A link or image target for a double-quoted attribute. `marked` hands over
+ * the target as written (an `<autolink>` already entity-escaped), so the
+ * character references are decoded first; the scheme is checked on that
+ * text, and the result is escaped. No `"` and no reference the author wrote
+ * reaches the attribute raw.
+ */
+function attrUrl(href: string): string {
+  return escapeHtml(safeUrl(decodeCharRefs(href)));
+}
 
 /**
  * Ids for the `##` / `###` headings of the prose run being rendered, in
@@ -163,13 +175,13 @@ marked.use({
       return `<h${token.depth}${idAttr}>${text}${anchor}</h${token.depth}>\n${note}`;
     },
     link(token: Tokens.Link): string {
-      const href = safeUrl(token.href);
+      const href = attrUrl(token.href);
       const title = token.title !== null && token.title !== undefined ? ` title="${token.title}"` : '';
       const text = this.parser.parseInline(token.tokens);
       return `<a href="${href}"${title}>${text}</a>`;
     },
     image(token: Tokens.Image): string {
-      const href = safeUrl(token.href);
+      const href = attrUrl(token.href);
       const title = token.title !== null && token.title !== undefined ? ` title="${token.title}"` : '';
       return `<img src="${href}" alt="${token.text}"${title}>`;
     },

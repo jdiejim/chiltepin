@@ -7,12 +7,13 @@
  * full pass (every block, both themes, phone, print, and a contact sheet).
  */
 
-import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, parse as parsePath, relative, resolve } from 'node:path';
+import { dirname, join, parse as parsePath, relative, resolve } from 'node:path';
 import { parseDocument } from 'chiltepin-core';
 import { renderDocument } from 'chiltepin-render';
 import { loadConfig } from '../io/config.js';
+import { readDocSource } from '../io/files.js';
+import { inlineLocalImages } from '../io/images.js';
 import { toShots, type DiagramShot } from '../io/shots.js';
 import { renderFailure } from './renderGuard.js';
 // Below this share of its natural size a drawing's labels read too small
@@ -43,7 +44,7 @@ export async function runShots(opts: {
   readonly output?: string;
 }): Promise<{ readonly dir: string; readonly shots: readonly ShotReport[] }> {
   const inputAbs = resolve(opts.cwd, opts.input);
-  const source = await readFile(inputAbs, 'utf8');
+  const source = await readDocSource(inputAbs, relative(opts.cwd, inputAbs) || opts.input);
   const slug = parsePath(inputAbs).name;
   const doc = parseDocument(source, slug);
   const config = await loadConfig(opts.cwd);
@@ -56,7 +57,9 @@ export async function runShots(opts: {
     throw new Error(`${where}  ${d.message}`, { cause: err });
   }
   const dir = opts.output !== undefined ? resolve(opts.cwd, opts.output) : join(tmpdir(), 'chiltepin-shots', slug);
-  const shots = await toShots(html, dir, slug, { autoInstallBrowser: true, log: (m) => console.error(m) });
+  // Chromium loads the page from a string, so local images go in as `data:` URIs.
+  const page = await inlineLocalImages(html, dirname(inputAbs));
+  const shots = await toShots(page, dir, slug, { autoInstallBrowser: true, log: (m) => console.error(m) });
   return {
     dir,
     shots: shots.map((s) => {

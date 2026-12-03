@@ -1,4 +1,4 @@
-# Intake checklists — what to ask before writing
+# Intake — what to ask before writing
 
 Part of the **chiltepin** skill (the hub is `SKILL.md`, one folder up). Use
 this in step 1 (GROUND) of the loop, for every new document.
@@ -25,18 +25,19 @@ For each limit the request names (80 ms, 3 repairs, 15 min, $400), find
 two facts: what happens when it is hit, and who chose it. Draw the first as
 an edge or a step. State the second in the sentence. When the request does
 not say, the limit is an open question with an owner: put it in the closing
-`faq` or `statustable`, not in a caveat.
+`statustable` or `table`, not in a caveat.
 
 ## The ask-back protocol
 
-1. **Identify the document type.** Match the ask to a checklist below. No
-   match → fall back to the four generic questions: reader and moment · job ·
-   scope · form.
-2. **Diff the checklist against the ask and the files.** Note which items
-   the user or the files already answer — never ask for something you have.
-3. **Ask everything at once.** Ask for every missing **CRITICAL** item in ONE
-   batched message of 2-6 pointed questions — never drip one question per turn.
-   Fold in a nice-to-have only when its answer would change the outline.
+1. **List the questions the doc must answer** (step 2 of the loop;
+   `outline.md`). The request sets them. A label such as "ADR" or
+   "runbook" names a reader, never a checklist to complete.
+2. **Diff the table below against the request and the files.** Note which
+   facts the user or the files already give. Never ask for something you
+   have.
+3. **Ask everything at once.** Ask for every missing **critical** fact in
+   ONE message of 2–6 pointed questions. Never ask one question per turn.
+   Add a nice-to-have only when its answer changes the outline.
 4. **If the user is unavailable** (or the gaps are minor), proceed. Mark
    each invented value once, where the reader acts on it: in the block's
    `note`, or one inline "(assumed)". When most specifics are invented, say
@@ -48,99 +49,32 @@ not say, the limit is an open question with an owner: put it in the closing
    an invented transcript, prompt, metric, or owner — is slop. Drop the
    block, or ask for the fact.
 
-Each checklist marks items **CRITICAL** (the document is wrong without them)
-vs *nice-to-have* (improves it, but safely assumable).
-
 Raw tabular data? Ask for the export, never a screenshot, and import it
 with `chiltepin sync csv <file>`.
 
-## API / endpoint spec
+## The facts each question needs
 
-- **CRITICAL** — the routes + methods to document (all of them, or which subset?).
-- **CRITICAL** — the auth model: scheme, token type, scopes/permissions per route.
-- Request/response examples — real payloads beat invented ones.
-- Error codes and what each means to the caller.
-- Rate limits (per key? per IP? headers exposed?).
-- Versioning scheme (URL, header, none).
+Find the questions your outline has. A **critical** fact is one the section
+is wrong without: ask for it. A nice-to-have improves the section, and you
+can mark it "(assumed)". Skip every row whose question the request does
+not raise.
 
-## System design
+| The doc must answer… | Critical | Nice to have |
+|---|---|---|
+| What calls what, on which path? | the components, one line each · the one path that matters | owners per component · where it runs |
+| How big, how fast, how much? | the scale numbers (users, writes, reads, data size) · the latency and consistency targets | the measurement source and window · the budget |
+| Which option, and why? | the options really considered · the constraint that picked the winner · the status: proposed, accepted, or superseded | consequences seen since it shipped |
+| What do I run when it breaks? | the trigger: the alert or symptom · the exact commands, verbatim · the step that proves it worked | access needed first · the rollback · who to page |
+| What does the API carry? | the routes and methods in scope · the auth model: scheme, token, scopes per route | real payloads · error codes · rate limits · versions |
+| How does the AI system run? | the models, and where each runs in the loop · each tool and what it does · the stop conditions and what bounds the loop | the memory strategy · one real transcript · the eval bar · the guards and human gates |
+| What happened? | the timeline with times: detection, mitigation, resolution · the impact: who, how badly, how long · the root cause | actions with owners and dates |
+| What is the plan? | the horizon · each milestone and what "done" means · the status of each | owners per workstream · dependencies |
+| What shape is the data? | the entities and their relations, with cardinality · which records have a lifecycle, and its states | volumes and growth · retention |
+| Which tokens, how do we use them? | the token source: real colour values, type sizes, spacing · the components, each with a status | usage rules · how a new component gets in |
+| What should the room decide? (slides) | the audience · the time slot · the decision sought | the three numbers that matter · the depth of the backup |
 
-- **CRITICAL** — functional requirements: what must the system do, for whom?
-- **CRITICAL** — scale numbers: DAU, writes/day, reads/day, data size and growth.
-- **CRITICAL** — latency and consistency targets (p95/p99; strong vs eventual, where).
-- Existing stack and constraints (languages, cloud, what's already built).
-- Budget envelope (infra spend, buy-vs-build appetite).
-- Team size and skill mix (shapes how much operational complexity is affordable).
-
-## Agent system
-
-- **CRITICAL** — the model(s) used, and where in the loop.
-- **CRITICAL** — the tools: each tool's name and what it actually does.
-- **CRITICAL** — stop conditions: when does the loop end, and what bounds it?
-- Memory strategy (none, scratchpad, vector store, summaries — and eviction).
-- One real transcript of a representative episode (for the `trace` block).
-- Eval criteria — how is "it works" measured?
-- Guardrails: input/output filtering, permissioning, human-in-the-loop points.
-
-## Architecture overview / onboarding
-
-- **CRITICAL** — the system inventory: the services/components and one line each.
-- **CRITICAL** — the one key request path a new joiner will touch most.
-- Owners — which team/person owns each piece.
-- Deploy topology (where it runs: regions, clusters, environments).
-
-## Runbook
-
-- **CRITICAL** — the trigger: which alert/symptom puts you in this runbook?
-- **CRITICAL** — the exact commands to run, verbatim (no "restart the service" hand-waving).
-- **CRITICAL** — the verification step: how do you know it worked?
-- Access needed (VPN, roles, break-glass credentials) before you start.
-- Escalation path — who to page when the runbook doesn't resolve it.
-- Rollback — how to undo the intervention if it makes things worse.
-
-## ADR
-
-- **CRITICAL** — the options actually considered (not a padded strawman list).
-- **CRITICAL** — the deciding constraint: which force actually picked the winner?
-- **CRITICAL** — status: proposed, accepted, superseded?
-- Consequences observed so far (if the decision already shipped).
-
-## Roadmap
-
-- **CRITICAL** — the horizon (quarter? half? year?).
-- **CRITICAL** — the milestones and what "done" means for each.
-- **CRITICAL** — current status per milestone/phase.
-- Owners per workstream.
-- Dependencies between items (and on other teams).
-
-## Design system
-
-- **CRITICAL** — the token source: actual color values, type sizes/weights, spacing.
-- **CRITICAL** — the component list with a status per component (stable/beta/…).
-- Usage rules — the do/don't guidance per token or component.
-- Contribution process — how a new component gets in.
-
-## Deck
-
-- **CRITICAL** — the audience (engineers? leadership? customers?).
-- **CRITICAL** — the time slot (5 minutes and 30 need different decks).
-- **CRITICAL** — the decision sought — what should the room say yes to?
-- The 3 numbers that matter (the exhibits hang off them).
-- Appendix depth — how much backup material to prepare.
-
-## Data model
-
-- **CRITICAL** — the entities and their relationships (with cardinality).
-- **CRITICAL** — lifecycle states: which records have a state machine, and what is it?
-- Volumes per table (rows now, growth rate).
-- Retention — what gets deleted/archived, and when.
-
-## Postmortem / incident
-
-- **CRITICAL** — the timeline: detection → mitigation → resolution, with times.
-- **CRITICAL** — the impact: who/what was affected, how badly, for how long.
-- **CRITICAL** — the root cause (the real one, not the first symptom).
-- Action items with owners (and due dates if agreed).
+No row fits → ask the four generic questions: the reader and their
+moment, the job of the doc, the scope, and the form.
 
 ## Reviewing an existing doc
 

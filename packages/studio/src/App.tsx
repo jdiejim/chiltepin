@@ -20,6 +20,7 @@ import { markSlashUsed } from './lib/prefs.js';
 import { segmentLabel } from './state/changes.js';
 import { derive } from './state/derive.js';
 import { useStudio } from './state/store.js';
+import { hasUnsavedWork } from './state/sync.js';
 import { Canvas } from './components/Canvas.js';
 import { DocList } from './components/DocList.js';
 import { Rail } from './components/Rail.js';
@@ -47,11 +48,32 @@ export function App(): JSX.Element {
   // (re)connects and whenever the window regains focus.
   // Nothing outside the browser edits a vault document, so there is no
   // change stream to subscribe to — and no /__events to retry forever.
-  useServerEvents(handleServerEvent, () => void useStudio.getState().checkVersion(), hasServer);
+  useServerEvents(
+    handleServerEvent,
+    (again) => {
+      void useStudio.getState().checkVersion();
+      // A RE-connect means the stream was down (server restart, sleep) and
+      // file changes went unreported: look at the disk again.
+      if (again) useStudio.getState().resync();
+    },
+    hasServer,
+  );
   useEffect(() => {
     const onFocus = (): void => void useStudio.getState().checkVersion();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  // Closing or reloading the tab with work that has not reached the disk —
+  // unsaved edits, or a draft still open — asks first.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+      if (!hasUnsavedWork(useStudio.getState())) return;
+      e.preventDefault();
+      e.returnValue = ''; // the legacy way to ask; some browsers still need it
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
   useEffect(() => {

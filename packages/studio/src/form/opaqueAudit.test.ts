@@ -14,13 +14,20 @@ import { BLOCK_TYPES, describeBlockSchema, type FieldNode } from 'chiltepin-core
  * arrays spelled `[]`), each with its justification:
  *
  * - `gallery:items[].block` — a NESTED BLOCK body (`{ type: c4, …c4 data }`).
+ * - `exhibit:panels[].block` (and one level down) — the same nested block body.
  * - `spans:spans[].attrs` — a free key/value map (`{ http.status: 502 }`); the
  *   YAML editor is the right control for arbitrary keys.
  *   The schema is a passthrough object because the real shape depends on the
  *   `type` value; the YAML-tab fallback is the correct editor for an
  *   arbitrary nested block.
  */
-const OPAQUE_ALLOW_LIST: readonly string[] = ['gallery:items[].block', 'spans:spans[].attrs'];
+const OPAQUE_ALLOW_LIST: readonly string[] = [
+  'gallery:items[].block',
+  'spans:spans[].attrs',
+  // An exhibit panel's nested block, like the gallery cell's: a `{ type, … }` body.
+  'exhibit:panels[].block',
+  'exhibit:panels[].panels[].block',
+];
 
 function collectOpaquePaths(node: FieldNode, prefix: string, out: string[]): void {
   switch (node.kind) {
@@ -45,7 +52,7 @@ function collectOpaquePaths(node: FieldNode, prefix: string, out: string[]): voi
 
 describe('opaque audit across all block types', () => {
   it(`covers ${BLOCK_TYPES.length} block types`, () => {
-    expect(BLOCK_TYPES.length).toBe(107);
+    expect(BLOCK_TYPES.length).toBe(108);
   });
 
   it('every root schema introspects as an object (the form always renders)', () => {

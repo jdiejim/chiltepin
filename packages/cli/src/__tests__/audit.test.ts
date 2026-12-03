@@ -80,7 +80,8 @@ describe('runAudit (builtin source)', () => {
       expect(byKind.get('onboarding-guide')?.confidence).toBe('medium');
       expect(byKind.has('architecture-overview')).toBe(false); // 1 package, 1 entrypoint
       expect(byKind.get('data-model')?.citations).toEqual(['prisma/schema.prisma']);
-      expect(byKind.get('data-model')?.template).toBe('data-model');
+      // A recommendation names the doc to write, never a template to fill.
+      expect(byKind.get('data-model')).not.toHaveProperty('template');
 
       // Every citation names a real fixture file.
       for (const rec of report.recommendations) {

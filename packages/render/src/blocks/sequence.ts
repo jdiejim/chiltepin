@@ -566,19 +566,8 @@ export function renderSequence(data: BlockDataMap['sequence']): string {
   ]);
   let s =
     `<svg viewBox="0 0 ${width} ${height}"${a11y.attrs}>` +
-    a11y.title +
-    `<defs>` +
-    `<marker id="sqArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>` +
-    `<marker id="sqOpen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M1,1 L9,5 L1,9" fill="none" stroke="var(--muted)" stroke-width="1.6"/></marker>` +
-    `<marker id="sqErr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M0,0 L10,5 L0,10 z" fill="var(--negative)"/></marker>` +
-    // The accent message is always a response, so its head is the open
-    // return head in `accent` — the legend swatch draws the same stroke.
-    `<marker id="sqAccent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">` +
-    `<path d="M1,1 L9,5 L1,9" fill="none" stroke="var(--accent)" stroke-width="1.6"/></marker>` +
-    `</defs>`;
+    // Its arrow heads (`sqArrow`, `sqOpen`, `sqErr`, `sqAccent`) are in the shared defs (svg/defs.ts).
+    a11y.title;
 
   // Frame bodies sit under everything; their tabs and guards go above the
   // lifelines (so a lifeline never cuts through a tab) but under messages.

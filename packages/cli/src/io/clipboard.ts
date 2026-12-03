@@ -1,6 +1,6 @@
 /**
  * OS clipboard helper for commands that print copy-paste text (`chiltepin skill`,
- * `chiltepin new <name>`).
+ * `chiltepin new <type>`).
  */
 
 import { spawnSync } from 'node:child_process';

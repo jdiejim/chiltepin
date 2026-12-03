@@ -116,6 +116,7 @@ import { renderChecklist } from './blocks/checklist.js';
 import { renderModelcard } from './blocks/modelcard.js';
 import { renderChevrons } from './blocks/chevrons.js';
 import { renderRoadmap } from './blocks/roadmap.js';
+import { renderExhibit } from './blocks/exhibit.js';
 
 /** Per-block HTML renderer signature. */
 export type HtmlRenderer<K extends BlockType> = (data: BlockDataMap[K]) => string;
@@ -232,4 +233,5 @@ export const htmlRenderers: HtmlRendererRegistry = {
   modelcard: renderModelcard,
   chevrons: renderChevrons,
   roadmap: renderRoadmap,
+  exhibit: renderExhibit,
 };

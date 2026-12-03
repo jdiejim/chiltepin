@@ -13,6 +13,7 @@ import { renderContext } from '../blocks/context.js';
 import { renderCycle } from '../blocks/cycle.js';
 import { renderNeuralnet, unitGlyph } from '../blocks/neuralnet.js';
 import { geometryReport, type GeometryReport } from '../geometryReport.js';
+import { globalDefsSvg } from '../svg/defs.js';
 import { textWidth, type Font } from '../svg/wrapText.js';
 
 const report = (type: string, data: unknown): GeometryReport =>
@@ -208,9 +209,11 @@ describe('context (F20)', () => {
     const segs = root.querySelectorAll('g[data-bl="segments"] > path');
     expect(segs).toHaveLength(6);
     // The last two segments lie past the window (32,000 of 49,800).
-    const pattern = root.querySelector('pattern');
-    expect(pattern?.getAttribute('id')).toMatch(/^ctx-over-/);
-    expect(html).toContain(`fill="url(#${pattern?.getAttribute('id') ?? ''})"`);
+    // The hatch is one shared def (svg/defs.ts), so a second over-budget
+    // window on a hidden slide cannot take it away.
+    expect(root.querySelector('pattern')).toBeNull();
+    expect(globalDefsSvg()).toContain('<pattern id="ctxOver"');
+    expect(html).toContain('fill="url(#ctxOver)"');
     // No solid block hides the overflow; the chip says by how much.
     expect(html).not.toMatch(/<path [^>]*fill="var\(--negative\)"/);
     expect(root.querySelector('text.ctx-chip')?.text).toBe('over budget · +17,800');

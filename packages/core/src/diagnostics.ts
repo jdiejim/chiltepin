@@ -34,6 +34,10 @@ export type DiagnosticCode =
   // A renderer threw while drawing a block (emitted by the CLI around
   // `chiltepin-render`). Names the document and the offending block.
   | 'E_RENDER'
+  // Two documents need the same output page (emitted by the CLI, which knows
+  // the paths): `index.md` and the site index, or `foo.slides.md` and the
+  // deck of `foo.md`. The later document is not built.
+  | 'E_PAGE_COLLISION'
   | 'W_EMPTY_BLOCK'
   | 'W_SUSPECT_BLOCK'
   | 'W_ALIAS_TYPE'
@@ -62,6 +66,10 @@ export type DiagnosticCode =
   // (tables and code excepted). One lens repeated is usually the writer
   // reaching for the familiar shape; the warning names alternatives.
   | 'W_LENS_REPEAT'
+  // An `exhibit` with the same composition as the exhibit before it, or a
+  // composition used three times in one document (see `exhibitLints.ts`).
+  // A deck that repeats one rhythm reads as one slide shown again. A warning.
+  | 'W_LAYOUT_REPEAT'
   // A diagram node, actor, or step named with a placeholder (`Service A`,
   // `Database`, `Step 1`, `TODO`) instead of the real component's name (see
   // `genericLabels.ts`). A warning — a template echo, never blocking.
@@ -90,9 +98,6 @@ export type DiagnosticCode =
   | 'W_DECISION_LABEL'
   | 'W_ERROR_INTO_SUCCESS'
   | 'W_IDLE_ACTOR'
-  // Text copied unchanged from a `chiltepin new` doc template (see
-  // `templateEcho.ts`). A warning: the example content was never replaced.
-  | 'W_TEMPLATE_ECHO'
   // Inline styling (see `inline.ts`, `inlineLint.ts`). An icon-shaped
   // `:name:` that names no icon, a span class outside the allowlist or a
   // class list that mixes two styles, or an unknown `icon:` field value. The

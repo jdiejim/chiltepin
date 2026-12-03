@@ -163,6 +163,10 @@ export const BLOCK_TYPES = [
   'threatmodel',
   'chevrons',
   'roadmap',
+  // Phase 32 — composed slides: panels on a grid, each holding one primitive
+  // (cards, a matrix, phase columns, a hub, any other block), with arrows,
+  // brackets, a legend, a takeaway bar and a status tag.
+  'exhibit',
 ] as const;
 
 /** A block type literal. Adding a new type here is a one-place change. */

@@ -159,7 +159,7 @@ export {
   GENERIC_LABEL_FIELDS,
 } from './genericLabels.js';
 export { lintGraphs } from './graphLints.js';
-export { lintTemplateEcho } from './templateEcho.js';
+export { lintExhibits, exhibitSignature } from './exhibitLints.js';
 export { lintDocument } from './lintDocument.js';
 export {
   proseLinks,
@@ -214,6 +214,11 @@ export {
   felogicSchema,
   statustableSchema,
   cycleSchema,
+  exhibitSchema,
+  exhibitColumnCount,
+  EXHIBIT_HUES,
+  EXHIBIT_CAT_STYLES,
+  EXHIBIT_CONTENT_KEYS,
   STATUSTABLE_DEFAULT_STATUSES,
   STATUS_COLOR_ALIASES,
   normalizeStatusColor,
@@ -246,13 +251,6 @@ export {
   isBlockFamily,
   type BlockFamily,
 } from './blocks/catalog.js';
-
-export {
-  DOC_TEMPLATES,
-  DOC_TEMPLATE_INFO,
-  isDocTemplate,
-  type DocTemplateInfo,
-} from './blocks/docTemplates.js';
 
 export {
   parseCsv,

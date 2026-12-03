@@ -218,6 +218,18 @@ const PROBES: Readonly<Record<string, unknown>> = {
   },
   scqa: { situation: P, complication: P, question: P, answer: P, because: [P] },
   table: { columns: [P, { label: P }], rows: [[P, { v: P }]] },
+  exhibit: (() => {
+    const panel = (): Record<string, unknown> => ({});
+    const card = { title: 'Card', body: P, sections: [{ label: 'What', text: P }] };
+    const inner = [
+      { ...panel(), text: P, note: P },
+      { list: [P] },
+      { cards: [card] },
+      { rows: [{ label: 'Row', cells: [P, { title: 'Cell', body: P }] }] },
+      { columns: [{ title: 'Col', cards: [{ title: 'Card', body: P }] }] },
+    ];
+    return { takeaway: P, source: P, panels: [...inner, { cols: 2, panels: inner }] };
+  })(),
 };
 
 describe('INLINE_MD_FIELDS matches the renderers', () => {

@@ -118,9 +118,9 @@ const COMMAND_EXAMPLES: Readonly<
     ['chiltepin init --force', 'overwrite the starter files'],
   ],
   new: [
-    ['chiltepin new', 'pick a doc template or block scaffold interactively'],
-    ['chiltepin new adr -o docs/decisions/001-queue.md', 'scaffold an ADR into a file'],
+    ['chiltepin new', 'pick a block scaffold interactively'],
     ['chiltepin new sequence', 'print a sequence-block scaffold to paste'],
+    ['chiltepin new erd -o docs/data-model.md', 'start a doc from one block'],
   ],
   check: [
     ['chiltepin check', 'validate every doc under docs/'],

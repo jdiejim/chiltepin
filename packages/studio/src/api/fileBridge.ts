@@ -38,10 +38,27 @@ export function fetchDoc(slug: string): Promise<DocPayload> {
 }
 
 /**
+ * Reads a 409 body. The server refuses a save for two reasons and only one
+ * of them carries content: a stale `baseHash` answers with the current hash
+ * and source; a file that has left the disk answers with an `error` string
+ * alone. The second must never be read as a conflict — its "current source"
+ * would be `undefined`.
+ */
+function refusedSave(body: unknown): SaveResult {
+  const b = (body !== null && typeof body === 'object' ? body : {}) as Partial<SaveConflict>;
+  if (typeof b.currentHash === 'string' && typeof b.currentSource === 'string') {
+    return { ok: false, conflict: { currentHash: b.currentHash, currentSource: b.currentSource } };
+  }
+  return { ok: false, missing: true };
+}
+
+/**
  * Saves a doc. `baseHash` is the hash of the source this edit started from —
  * omit it to create a new file. `force` overrides a stale `baseHash`.
  *
- * @returns `{ ok: true, hash }` on success, `{ ok: false, conflict }` on 409.
+ * @returns `{ ok: true, hash }` on success; on 409, `{ ok: false, conflict }`
+ *   when the server sends the content that won, or `{ ok: false, missing }`
+ *   when it has none to send because the file is gone from disk.
  */
 export async function saveDoc(
   slug: string,
@@ -55,10 +72,7 @@ export async function saveDoc(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(baseHash !== undefined ? { source, baseHash } : { source }),
   });
-  if (res.status === 409) {
-    const conflict = (await res.json()) as SaveConflict;
-    return { ok: false, conflict };
-  }
+  if (res.status === 409) return refusedSave(await res.json());
   if (!res.ok) throw new Error(`save ${slug} → HTTP ${res.status}`);
   const body = (await res.json()) as { hash: string; mtimeMs: number };
   return { ok: true, hash: body.hash, mtimeMs: body.mtimeMs };

@@ -13,16 +13,17 @@
  */
 
 import { watch, readdirSync, existsSync, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /** A running docs watcher. */
-interface DocsWatcher {
+export interface DocsWatcher {
   /** Stops all underlying watchers. Idempotent. */
   close(): void;
   /**
    * Re-walks the directory tree so newly created subdirectories get watched.
    * No-op while the recursive watcher is active (it covers new dirs itself);
-   * call after every event batch to keep the fallback mode complete.
+   * call after every event batch to keep the fallback mode complete. Also
+   * starts the watch when the directory did not exist before and exists now.
    */
   resync(): void;
 }
@@ -59,8 +60,10 @@ function walkDirs(root: string): string[] {
  * subdirectory when recursive watch is unsupported (or errors later).
  *
  * `onEvent` receives the absolute path of the changed entry when the platform
- * reports a filename, else `undefined`. If `dirAbs` doesn't exist, the
- * returned watcher is inert.
+ * reports a filename, else `undefined`. If `dirAbs` doesn't exist yet, the
+ * watcher waits for it: it watches the parent folder, starts when `dirAbs`
+ * appears (or on the next {@link DocsWatcher.resync}), and reports that
+ * moment as one event with no path.
  */
 export function createDocsWatcher(
   dirAbs: string,
@@ -93,7 +96,15 @@ export function createDocsWatcher(
     }
   };
 
-  if (existsSync(dirAbs)) {
+  let started = false;
+  let parentWatcher: FSWatcher | undefined;
+
+  /** Starts the watch once `dirAbs` exists. Returns true when it started now. */
+  const start = (): boolean => {
+    if (started || !existsSync(dirAbs)) return false;
+    started = true;
+    parentWatcher?.close();
+    parentWatcher = undefined;
     try {
       rootWatcher = watch(dirAbs, { recursive: true }, (_event, filename) => {
         onEvent(filename === null ? undefined : join(dirAbs, filename));
@@ -109,13 +120,34 @@ export function createDocsWatcher(
       usingFallback = true;
       syncDirWatchers();
     }
+    return true;
+  };
+
+  if (!start()) {
+    // `dirAbs` is not there yet (a new project with no docs folder). Watch its
+    // parent until it appears, then report it: the files already in it made
+    // no event of their own.
+    try {
+      parentWatcher = watch(dirname(dirAbs), () => {
+        if (start()) onEvent(undefined);
+      });
+      parentWatcher.on('error', () => {
+        parentWatcher = undefined;
+      });
+    } catch {
+      /* no parent to watch either — the next resync starts the watch */
+    }
   }
 
   return {
     resync(): void {
-      if (usingFallback) syncDirWatchers();
+      if (start()) onEvent(undefined);
+      else if (usingFallback) syncDirWatchers();
     },
     close(): void {
+      started = true; // a closed watcher never starts
+      parentWatcher?.close();
+      parentWatcher = undefined;
       rootWatcher?.close();
       for (const w of dirWatchers.values()) w.close();
       dirWatchers.clear();

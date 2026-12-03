@@ -28,9 +28,9 @@ const ALIAS_BODIES: Record<string, string> = {
 };
 
 describe('BLOCK_ALIASES shape', () => {
-  it('there are exactly 12 aliases and 107 canonical types, with no overlap', () => {
+  it('there are exactly 12 aliases and 108 canonical types, with no overlap', () => {
     expect(Object.keys(BLOCK_ALIASES)).toHaveLength(12);
-    expect(BLOCK_TYPES).toHaveLength(107);
+    expect(BLOCK_TYPES).toHaveLength(108);
     for (const name of Object.keys(BLOCK_ALIASES)) {
       expect(BLOCK_TYPE_SET.has(name), `${name} must not be a canonical type`).toBe(false);
       expect(ALIAS_TYPE_SET.has(name)).toBe(true);
@@ -89,7 +89,7 @@ describe('alias parsing', () => {
   });
 
   it('a canonical fence has no sourceType and no W_ALIAS_TYPE', () => {
-    const doc = parseDocument('```chart\nkind: bar\nlabels: [a]\n```\n', 'c');
+    const doc = parseDocument('```chart\nkind: bar\nlabels: [a]\nseries: [{ label: n, values: [1] }]\n```\n', 'c');
     const seg = doc.segments[0];
     if (seg?.kind !== 'chart') throw new Error('expected a chart segment');
     expect(seg.sourceType).toBeUndefined();
@@ -121,7 +121,27 @@ describe('W_ALIAS_TYPE', () => {
     const md = `\`\`\`waterfall\n${ALIAS_BODIES.waterfall}\n\`\`\`\n`;
     const diags = validateDocument(parseDocument(md, 'w'), 'w.md');
     const warn = diags.find((d) => d.code === 'W_ALIAS_TYPE');
-    expect(warn?.message).toContain('(kind: waterfall)');
+    expect(warn?.message).toContain('(kind: waterfall, unit: ms)');
+  });
+});
+
+describe('the waterfall alias keeps its unit', () => {
+  const unitOf = (md: string): unknown => {
+    const seg = parseDocument(md, 'w').segments[0];
+    if (seg?.kind !== 'chart') throw new Error('expected a chart segment');
+    return (seg.data as { unit?: unknown }).unit;
+  };
+
+  it('an old `waterfall` fence with no unit reads in ms, as the type always did', () => {
+    expect(unitOf('```waterfall\nitems:\n  - { label: DNS, value: 35 }\n```\n')).toBe('ms');
+  });
+
+  it('the unit an old fence names wins over the patch', () => {
+    expect(unitOf('```waterfall\nunit: USD\nitems:\n  - { label: Revenue, value: 100 }\n```\n')).toBe('USD');
+  });
+
+  it('a `chart` with `kind: waterfall` has no unit unless the author names one', () => {
+    expect(unitOf('```chart\nkind: waterfall\nitems:\n  - { label: Revenue, value: 100 }\n```\n')).toBeUndefined();
   });
 });
 

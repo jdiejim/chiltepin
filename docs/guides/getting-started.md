@@ -95,7 +95,7 @@ rows:
   - ["chiltepin build", "Build a static HTML site from all docs — index, sidebar nav, cross-doc links"]
   - ["chiltepin demo [-s]", Render the built-in showcase of every block (-s for slides)]
   - ["chiltepin block [type]", "Every block on one line — or one block's fields, terse forms, and example"]
-  - ["chiltepin new <name>", "Scaffold a whole doc (adr, runbook, …) or a single block"]
+  - ["chiltepin new <type>", "Scaffold one block (sequence, erd, …) to start from"]
   - ["npx skills add jdiejim/chiltepin -y", "Install the authoring skill into your AI agent — Claude Code, Cursor, Codex, and more"]
   - ["chiltepin sync openapi <spec>", Generate an API doc straight from an OpenAPI file]
 ```

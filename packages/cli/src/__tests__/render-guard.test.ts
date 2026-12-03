@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Document } from 'chiltepin-core';
+import { htmlRenderers, renderDocument } from 'chiltepin-render';
 import { buildSite, type SiteDoc } from '../commands/site.js';
 import { failingBlock, renderFailure } from '../commands/renderGuard.js';
 import { runBuild } from '../commands/build.js';
@@ -38,6 +39,9 @@ function docWithFailingBlock(slug: string): Document {
     ],
   };
 }
+
+/** Renders the whole page, as `chiltepin html` does; throws what the page throws. */
+const buildFailure = (doc: Document): string => renderDocument(doc);
 
 const okDoc = (slug: string, title: string): Document => ({
   slug,
@@ -66,6 +70,51 @@ describe('render failure attribution', () => {
     expect(d.message).toContain('`saga`');
     expect(d.message).toContain('Invalid string length');
     expect(d.value).toBe('the-saga');
+  });
+
+  it('names the block that failed, not an empty block before it', () => {
+    // An empty `divider` (data: null) draws nothing on the page, but its
+    // renderer throws when it is called alone. It must not take the blame for
+    // the `saga` after it.
+    const base = docWithFailingBlock('boom');
+    const doc: Document = {
+      ...base,
+      segments: [
+        { kind: 'divider', raw: '', data: null, line: 2 },
+        { kind: 'table', raw: 'columns: [', data: undefined, parseError: 'bad YAML', line: 3 },
+        ...base.segments,
+      ],
+    } as Document;
+    expect(failingBlock(doc)?.kind).toBe('saga');
+
+    let reason = '';
+    try {
+      // The document's own failure: what the page renderer throws for the saga.
+      buildFailure(doc);
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err);
+    }
+    const d = renderFailure(doc, 'docs/boom.md', 'page', new Error(reason));
+    expect(d.line).toBe(5);
+    expect(d.message).toContain('`saga`');
+    expect(d.message).not.toContain('`divider`');
+  });
+
+  it('prefers the block whose error equals the failure of the document', () => {
+    // Two blocks throw alone; the second throws the error the document threw.
+    const base = docWithFailingBlock('boom');
+    const other = { kind: 'saga', raw: 'steps: 1', data: { steps: 1 }, line: 9, id: 'second' };
+    const doc = { ...base, segments: [...base.segments, other] } as Document;
+    let secondReason = '';
+    try {
+      (htmlRenderers.saga as (d: unknown) => string)(other.data);
+    } catch (err) {
+      secondReason = err instanceof Error ? err.message : String(err);
+    }
+    expect(secondReason).not.toBe('');
+    expect(failingBlock(doc, secondReason)?.id).toBe('second');
+    // With no reason to compare, the first block that throws is named.
+    expect(failingBlock(doc)?.id).toBe('the-saga');
   });
 
   it('reports a document-level failure when no single block reproduces it', () => {

@@ -70,7 +70,7 @@ columns:
   - label: Next
     cards:
       - { title: chiltepin dev, tag: watch + hot reload }
-      - { title: chiltepin new, tag: templates + TUI picker }
+      - { title: chiltepin new, tag: block scaffolds + TUI picker }
       - { title: Hosted playground + share links }
       - { title: chiltepin MCP server }
   - label: Later

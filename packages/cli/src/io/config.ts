@@ -79,7 +79,9 @@ async function readConfig(path: string): Promise<unknown> {
   if (path.endsWith('.yml') || path.endsWith('.yaml')) {
     return yamlParse(readFileSync(path, 'utf8')) as unknown;
   }
-  const jiti = createJiti(import.meta.url);
+  // No module cache: `serve` and `studio` read the config again when the file
+  // changes, and a cached module would return the old values.
+  const jiti = createJiti(import.meta.url, { moduleCache: false });
   const mod = (await jiti.import(path)) as { default?: unknown };
   return mod.default ?? mod;
 }

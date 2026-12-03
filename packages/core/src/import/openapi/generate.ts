@@ -12,6 +12,7 @@
  * - `erd` block from `components.schemas`
  */
 
+import { own } from '../../own.js';
 import { isNearDuplicateTitle } from '../../validate.js';
 import {
   HTTP_METHODS,
@@ -81,6 +82,21 @@ function yamlString(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/** A name YAML reads as that same string with no quotes: a letter, `_` or `$`, then letters, digits, `_` `$` `.` `-`. */
+const PLAIN_NAME_RE = /^[\p{L}_$][\p{L}\p{N}_$.-]*$/u;
+/** Plain words YAML reads as a boolean or null, not as a string. */
+const YAML_WORD_RE = /^(?:true|false|null)$/i;
+
+/**
+ * A schema or property name as a YAML scalar. An ordinary name stays bare
+ * (`name: User`), so the output for an unchanged spec does not move. A name
+ * YAML would read as something else is quoted: `@type`, `first name`, `x:y`,
+ * `404`, `null`.
+ */
+function yamlName(s: string): string {
+  return PLAIN_NAME_RE.test(s) && !YAML_WORD_RE.test(s) ? s : yamlString(s);
+}
+
 /** Renders the endpoint table block. */
 function renderEndpointTable(endpoints: readonly Endpoint[]): string {
   const rows = endpoints
@@ -148,6 +164,17 @@ const PRIMITIVE_TYPE_REMAP: Record<string, string> = {
   boolean: 'bool',
 };
 
+/**
+ * The one type a schema names. OpenAPI 3.1 writes a nullable type as a list
+ * (`[string, 'null']`): the first entry that is not `null` is the type.
+ */
+function schemaType(schema: OpenApiSchema): string | undefined {
+  const t: unknown = schema.type;
+  if (typeof t === 'string') return t;
+  if (Array.isArray(t)) return t.find((x): x is string => typeof x === 'string' && x !== 'null');
+  return undefined;
+}
+
 function schemaTypeLabel(schema: OpenApiSchema, propName: string | undefined, propSchema?: unknown): string {
   const s = (propSchema as OpenApiSchema | undefined) ?? schema;
   if (s.$ref !== undefined) {
@@ -157,12 +184,13 @@ function schemaTypeLabel(schema: OpenApiSchema, propName: string | undefined, pr
   const fmt = s.format;
   if (fmt === 'uuid') return 'uuid';
   if (fmt === 'date-time' || fmt === 'date') return 'timestamp';
-  if (s.type === 'array') {
+  const type = schemaType(s);
+  if (type === 'array') {
     const items = s.items as OpenApiSchema | undefined;
     return `${items !== undefined ? schemaTypeLabel(s, propName, items) : 'any'}[]`;
   }
-  if (typeof s.type === 'string') {
-    return PRIMITIVE_TYPE_REMAP[s.type] ?? s.type;
+  if (type !== undefined) {
+    return own(PRIMITIVE_TYPE_REMAP, type) ?? type;
   }
   return 'any';
 }
@@ -195,17 +223,17 @@ function renderSchemasErd(slug: string, spec: OpenApiSpec): string {
   const entityLines: string[] = ['entities:'];
   for (const name of names) {
     const schema = schemas[name];
-    if (schema === undefined || schema.type !== 'object') continue;
+    if (schema === undefined || schemaType(schema) !== 'object') continue;
     const cols = flattenColumns(schema);
     if (cols.length === 0) continue;
-    entityLines.push(`  - name: ${name}`);
+    entityLines.push(`  - name: ${yamlName(name)}`);
     entityLines.push('    columns:');
     for (const c of cols) {
       const flags: string[] = [];
       if (c.pk) flags.push('pk: true');
       if (c.fk) flags.push('fk: true');
       const tail = flags.length > 0 ? `, ${flags.join(', ')}` : '';
-      entityLines.push(`      - { name: ${c.name}, type: ${yamlString(c.type)}${tail} }`);
+      entityLines.push(`      - { name: ${yamlName(c.name)}, type: ${yamlString(c.type)}${tail} }`);
     }
   }
   if (entityLines.length === 1) return '';

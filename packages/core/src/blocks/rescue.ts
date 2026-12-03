@@ -98,10 +98,52 @@ function rescueLine(line: string): string {
 }
 
 /**
+ * A line whose value is a block scalar header: `code: |`, `- body: >-`,
+ * `- |2+`, with an optional trailing comment. Group 1 is the indent, group 2
+ * the `- ` markers, group 3 the key (absent for a bare sequence item).
+ */
+const BLOCK_SCALAR_HEAD = /^( *)((?:-[ \t]+)*)([^\s#].*?:[ \t]+)?[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#.*)?$/;
+
+/**
+ * The column the content of a block scalar must pass: the column of its key,
+ * or of its `-` when the scalar is a bare sequence item. `undefined` when the
+ * line opens no block scalar.
+ */
+function blockScalarParent(line: string): number | undefined {
+  const m = BLOCK_SCALAR_HEAD.exec(line);
+  if (m === null) return undefined;
+  const indent = (m[1] ?? '').length;
+  const markers = m[2] ?? '';
+  if (m[3] !== undefined) return indent + markers.length;
+  return markers === '' ? Math.max(indent - 1, 0) : indent + markers.lastIndexOf('-');
+}
+
+/** The number of leading spaces of a line (YAML indents with spaces only). */
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/**
  * Folds comma-split cells of single-line inline maps back into the field
  * they belong to, across a whole block body. Runs before the YAML parse.
+ *
+ * The lines of a block scalar (`code: |`, `body: >-`) are the author's text,
+ * not YAML: a `{ id: order.id, items }` line in a code sample stays as
+ * written.
  */
 export function rescueInlineCommas(raw: string): string {
   if (!raw.includes('{')) return raw;
-  return raw.split('\n').map(rescueLine).join('\n');
+  /** Column of the open block scalar's parent; its content sits deeper. */
+  let scalar: number | undefined;
+  return raw
+    .split('\n')
+    .map((line) => {
+      if (scalar !== undefined) {
+        if (line.trim() === '' || indentOf(line) > scalar) return line;
+        scalar = undefined;
+      }
+      scalar = blockScalarParent(line);
+      return scalar === undefined ? rescueLine(line) : line;
+    })
+    .join('\n');
 }

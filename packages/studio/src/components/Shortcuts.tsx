@@ -103,6 +103,7 @@ const OVERLAY_GROUPS: ReadonlyArray<{ title: string; rows: readonly OverlayRow[]
     rows: [
       { keys: 'rail', label: 'docs by folder · New doc · All documents · Settings (autosave)' },
       { keys: '⌘K', label: 'search docs — opens the rail drawer on narrow windows' },
+      { keys: '⌘\\', label: 'hide or show the rail · drag its edge to resize, double-click to reset' },
       { keys: 'check chip', label: 'validation results — rows jump to the block & field' },
       { keys: '⌘S', label: 'save now — with autosave off, review first' },
       { keys: '⇧⌘P', label: 'Present — the current doc as slides · esc returns' },

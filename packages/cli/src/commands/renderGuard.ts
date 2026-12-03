@@ -28,23 +28,31 @@ const renderers = htmlRenderers as unknown as Readonly<
 >;
 
 /**
- * Re-renders each typed block on its own and returns the first that throws.
- * `undefined` means no single block reproduces the failure — the crash came
- * from document-level assembly (slides, sections, the shell).
+ * Re-renders each typed block on its own and returns the one that fails the
+ * way the document did: the block whose error message equals `reason`, else
+ * the first block that throws. `undefined` means no single block reproduces
+ * the failure — the crash came from document-level assembly (slides,
+ * sections, the shell).
+ *
+ * A block with no data (an empty body, or a body that did not parse) is not
+ * tried. The page does not draw it, so it cannot be the cause, and its
+ * renderer throws on the missing data and would take the blame.
  */
-export function failingBlock(doc: Document): TypedSegment | undefined {
+export function failingBlock(doc: Document, reason?: string): TypedSegment | undefined {
+  let first: TypedSegment | undefined;
   for (const seg of doc.segments) {
     if (seg.kind === 'markdown') continue;
-    if (seg.data === undefined) continue;
+    if (seg.parseError !== undefined || seg.data === undefined || seg.data === null) continue;
     const render = renderers[seg.kind];
     if (render === undefined) continue;
     try {
       render(seg.data);
-    } catch {
-      return seg;
+    } catch (err) {
+      if (reason === undefined || errorMessage(err) === reason) return seg;
+      first ??= seg;
     }
   }
-  return undefined;
+  return first;
 }
 
 /**
@@ -62,7 +70,7 @@ export function renderFailure(
   err: unknown,
 ): Diagnostic {
   const reason = errorMessage(err);
-  const block = failingBlock(doc);
+  const block = failingBlock(doc, reason);
   if (block === undefined) {
     return {
       file,

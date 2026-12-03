@@ -16,6 +16,7 @@
 
 import {
   addForeignKey,
+  addRelation,
   ambiguousMessage,
   declareEntity,
   emptyModel,
@@ -185,7 +186,7 @@ function applyRef(model: SchemaModel, p: PendingRef): DialectResult | undefined 
     const rel = model.relations[model.relations.length - 1];
     if (rel !== undefined) rel.card = '1:1';
   } else {
-    model.relations.push({ from: qualifiedName(left), to: qualifiedName(right), card: 'N:M' });
+    addRelation(model, left, right, { card: 'N:M' });
   }
   return undefined;
 }
@@ -413,6 +414,8 @@ export function convertDbml(text: string): DialectResult {
     const err = applyRef(model, p);
     if (err !== undefined) return err;
   }
+  // A `Ref` to a table no `Table` block declares added that table: name again.
+  finalizeModel(model);
   // A group may name a table by alias or `schema.table` — normalise to entity names.
   for (const g of model.groups) {
     g.entities = g.entities.map((n) => {

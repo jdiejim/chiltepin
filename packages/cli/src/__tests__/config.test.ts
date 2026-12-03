@@ -75,6 +75,25 @@ describe('loadConfig', () => {
     }
   });
 
+  it('reads a changed config again: .json and a .ts module (serve and studio reload it)', async () => {
+    const { root, cleanup } = await tempDir();
+    try {
+      await writeFile(join(root, 'chiltepin.config.json'), JSON.stringify({ colorScheme: 'dark' }));
+      expect((await loadConfig(root)).colorScheme).toBe('dark');
+      await writeFile(join(root, 'chiltepin.config.json'), JSON.stringify({ colorScheme: 'light' }));
+      expect((await loadConfig(root)).colorScheme).toBe('light');
+      await rm(join(root, 'chiltepin.config.json'));
+
+      // A module config must not come back from a module cache.
+      await writeFile(join(root, 'chiltepin.config.ts'), "export default { docsDir: 'one' };\n");
+      expect((await loadConfig(root)).docsDir).toBe('one');
+      await writeFile(join(root, 'chiltepin.config.ts'), "export default { docsDir: 'two' };\n");
+      expect((await loadConfig(root)).docsDir).toBe('two');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('still reads the legacy avodado.config.json, but chiltepin.config.* wins when both exist', async () => {
     const { root, cleanup } = await tempDir();
     try {

@@ -10,7 +10,8 @@
  * - statustable rows/subtasks need ≥1 cell and a KNOWN status (the schema
  *   validates the vocabulary, so an empty status is an error);
  * - matrix/journey/heatmap rows pad their cell arrays to the column count;
- * - prose blocks start as a paragraph with placeholder text.
+ * - prose blocks start as a paragraph with placeholder text;
+ * - exhibit panels start titled (an empty panel draws nothing).
  *
  * `blankListItem` is the second entry point: the context menu has no schema
  * tree to build from, so the list-ordered kinds keep their blank item here.
@@ -112,6 +113,12 @@ export function fixupNewItem(
     const rec = asRecord(item) ?? {};
     const width = arrayAt(data, 'backbone').length;
     return { ...rec, cells: Array.from({ length: width }, () => []) };
+  }
+
+  if (kind === 'exhibit' && /^panels(\.\d+\.panels)?$/.test(listPath)) {
+    // A panel needs something to draw (the schema refuses an empty one):
+    // start it as a titled panel the author fills in.
+    return { title: 'New panel' };
   }
 
   if (kind === 'prose' && listPath === 'blocks') {

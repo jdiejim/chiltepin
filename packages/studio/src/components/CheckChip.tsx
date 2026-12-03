@@ -15,6 +15,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { openCheckRow } from '../lib/actions.js';
 import { buildCheckRows, docCheckStatus, type CheckRow } from '../lib/checkView.js';
 import { countLevels } from '../lib/segDiagnostics.js';
 import { useDerived, useStudio } from '../state/store.js';
@@ -79,17 +80,15 @@ export function CheckChip(): JSX.Element {
 
   const openRow = (row: CheckRow): void => {
     setOpen(false);
-    if (row.segIndex === null) return;
-    const s = useStudio.getState();
-    if (row.segKind === 'markdown') {
-      // Prose has no sheet — select the block and bring it into view.
-      s.select(row.segIndex);
+    const seg = openCheckRow(row);
+    // Prose has no sheet — bring the selected block into view. A frame later:
+    // the canvas may only just be mounting (the row was clicked in Present).
+    if (seg === null || row.segKind !== 'markdown') return;
+    requestAnimationFrame(() => {
       document
-        .querySelector(`[data-seg="${row.segIndex}"]`)
+        .querySelector(`[data-seg="${seg}"]`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      return;
-    }
-    s.openSheet(row.segIndex, false, row.field ?? undefined);
+    });
   };
 
   const chipLabel =
@@ -182,9 +181,7 @@ export function HomeCheckChip(): JSX.Element | null {
 
   const openRow = (slug: string): void => {
     setOpen(false);
-    const s = useStudio.getState();
-    void s.openDoc(slug);
-    s.setMode('edit');
+    void useStudio.getState().showDoc(slug);
   };
 
   const chipLabel = total > 0 ? `${total} error${total === 1 ? '' : 's'}` : 'pass';

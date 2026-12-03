@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -93,4 +93,77 @@ describe.skipIf(skipIfNotBuilt)('chiltepin serve (built bin)', () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   }, 20_000);
+});
+
+/** Starts `chiltepin serve` on a temp project with one doc; `stop` ends it and removes the project. */
+async function startServe(): Promise<{ tmp: string; port: number; stop: () => void }> {
+  const tmp = join(tmpdir(), `chiltepin-serve-${randomBytes(6).toString('hex')}`);
+  mkdirSync(join(tmp, 'docs'), { recursive: true });
+  writeFileSync(join(tmp, 'docs', 'getting-started.md'), '```meta\ntitle: Getting started\n```\n\nHello.\n');
+  const child = spawn('node', [BIN, 'serve', '--no-open', '--port', '0'], {
+    cwd: tmp,
+    env: { ...process.env, CHILTEPIN_PLAIN: '1' },
+  });
+  const stop = (): void => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    rmSync(tmp, { recursive: true, force: true });
+  };
+  try {
+    return { tmp, port: await waitForPort(child), stop };
+  } catch (err) {
+    stop();
+    throw err;
+  }
+}
+
+describe.skipIf(skipIfNotBuilt)('chiltepin serve — loopback only, and current (built bin)', () => {
+  it('listens on 127.0.0.1 only: not on ::1, not on the addresses of the network', async () => {
+    const s = await startServe();
+    try {
+      expect((await fetch(`http://127.0.0.1:${s.port}/`)).status).toBe(200);
+      // Every other address of this machine refuses the connection. Before,
+      // the server listened on every interface, and each of these answered.
+      const others = ['[::1]'];
+      for (const list of Object.values(networkInterfaces())) {
+        for (const a of list ?? []) {
+          if (a.family === 'IPv4' && !a.internal) others.push(a.address);
+        }
+      }
+      for (const host of others) {
+        await expect(
+          fetch(`http://${host}:${s.port}/`, { signal: AbortSignal.timeout(3_000) }),
+          `http://${host}:${s.port}/ must not answer`,
+        ).rejects.toThrow();
+      }
+    } finally {
+      s.stop();
+    }
+  }, 30_000);
+
+  it('reads the config again when it changes: the pages follow a new colorScheme', async () => {
+    const s = await startServe();
+    try {
+      const page = async (): Promise<string> =>
+        (await fetch(`http://127.0.0.1:${s.port}/getting-started.html`)).text();
+      // The stamp on <html>: the stylesheet names the attribute too.
+      const LIGHT = /<html[^>]*data-theme="light"/;
+      expect(await page()).not.toMatch(LIGHT);
+
+      // Re-fire the write: one that races the watcher's arming can be missed.
+      const deadline = Date.now() + 10_000;
+      let html = '';
+      let n = 0;
+      while (!LIGHT.test(html) && Date.now() < deadline) {
+        writeFileSync(
+          join(s.tmp, 'chiltepin.config.json'),
+          `{ "docsDir": "docs", "colorScheme": "light", "n": ${String((n += 1))} }\n`,
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        html = await page();
+      }
+      expect(html).toMatch(LIGHT);
+    } finally {
+      s.stop();
+    }
+  }, 30_000);
 });

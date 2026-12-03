@@ -3,6 +3,7 @@ import { parse } from 'node-html-parser';
 import { BLOCK_TEMPLATES, parseDocument, type BlockDataMap } from 'chiltepin-core';
 import { layoutUsecase, renderUsecase, segmentHitsEllipse } from '../blocks/usecase.js';
 import { renderDocument } from '../document.js';
+import { globalDefsSvg } from '../svg/defs.js';
 import type { Pt } from '../svg/router.js';
 import { FONT, textWidth } from '../svg/wrapText.js';
 import { caseBaselines, type UcCase, type UcLayout } from '../blocks/usecaseLayout.js';
@@ -311,7 +312,9 @@ describe('usecase: lines', () => {
 
   it('draws generalisation solid with a hollow triangle; specialisations share one trunk; a child actor stands under its parent', () => {
     const html = renderUsecase(PAYMENTS);
-    expect(html).toContain('id="ucTri"');
+    // The triangle is a shared def (svg/defs.ts), never a copy inside the drawing.
+    expect(html).not.toContain('<marker');
+    expect(globalDefsSvg()).toContain('id="ucTri"');
     const paths = parse(html).querySelectorAll('g[data-bl="relations"] > path');
     expect(paths).toHaveLength(3);
     for (const p of paths) {

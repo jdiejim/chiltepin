@@ -26,7 +26,7 @@ import { DECORATIVE } from '../svg/decorative.js';
 import { renderLegend, type LegendItem } from '../svg/legend.js';
 import { marksOf } from '../svg/dsTone.js';
 import { countPhrase, svgName } from '../svg/svgTitle.js';
-import { axisFormat, compactNum, exactNum, niceStep } from './chartScale.js';
+import { axisFormat, compactNum, exactNum, flatSpan, niceStep } from './chartScale.js';
 import { diagramFrame } from './frame.js';
 
 type PctData = BlockDataMap['percentiles'];
@@ -81,7 +81,10 @@ function scaleFor(min: number, max: number, log: boolean, x0: number, w: number)
     const span = Math.log10(hi) - l0;
     return { lo, hi, ticks, log: true, x: (v) => x0 + ((Math.log10(Math.max(v, lo)) - l0) / span) * w };
   }
-  const span0 = Math.max(max - min, 1e-9);
+  // A flat extent (every value equal, or all zero) opens a window as wide as
+  // the value, or 1 at zero: a step of a billionth rounds away, the axis has
+  // no width, and every x is NaN.
+  const span0 = flatSpan(min, max);
   const step = niceStep(span0);
   const lo = round6(Math.floor(min / step) * step);
   const hi = round6(Math.max(Math.ceil(max / step) * step, lo + step));

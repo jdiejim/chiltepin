@@ -62,6 +62,13 @@ function playwrightCliPath(): string | undefined {
 }
 
 /**
+ * Where the installer child writes. Playwright prints its download progress
+ * on stdout; the child's stdout goes to this process's stderr (fd 2), so the
+ * stdout of `chiltepin review --json` and `chiltepin shots --json` stays JSON.
+ */
+export const INSTALLER_STDIO: readonly ['ignore', 2, 2] = ['ignore', 2, 2];
+
+/**
  * Downloads the Chromium build the *installed* Playwright needs, by running its
  * own bundled CLI (`node …/playwright/cli.js install chromium`). Using the
  * bundled CLI guarantees the browser build matches the library version — the
@@ -75,7 +82,7 @@ async function installChromium(log: (message: string) => void = () => {}): Promi
   log('Downloading Chromium for PDF export (one-time, ~100 MB)…');
   await new Promise<void>((resolvePromise, rejectPromise) => {
     const child = spawn(process.execPath, [cli, 'install', 'chromium'], {
-      stdio: ['ignore', 'inherit', 'inherit'],
+      stdio: [...INSTALLER_STDIO],
     });
     child.on('error', rejectPromise);
     child.on('exit', (code) =>

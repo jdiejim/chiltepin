@@ -70,7 +70,9 @@ body: Both blocks land on "The fix" slide.
 ### Consulting-style decks
 
 For an executive or consulting-grade deck, hold every slide to the formula
-**assertion → exhibit → takeaway**:
+**assertion → exhibit → takeaway**. The rules below are the grammar of one
+slide. They are not a storyline: the slides and their order come from the
+request, one slide per question the room asks (`outline.md`).
 
 - **Action titles.** Each `##` is a full-sentence assertion the slide proves
   ("Checkout latency costs us conversions"), never a topic label
@@ -95,8 +97,34 @@ For an executive or consulting-grade deck, hold every slide to the formula
   Never close on caveats.
 - **No thin slides.** A heading floating over one small block reads empty —
   merge it into a neighbour, or give it a message column with `{split}`.
+- **Compose the slide when one block cannot carry the claim.** An
+  `exhibit` puts several panels on one stage: a capability list → an arrow →
+  a 2×2 of guarantees, a hub with its spokes, a layer matrix, a step chain
+  with outputs. Pick the pattern by the reader's question
+  (`reference/layouts.md`), and change it from slide to slide.
 
-A three-part skeleton using all three:
+### Composed slides — `exhibit`
+
+An `exhibit` is a whole slide. The `##` heading above it is the action
+title, set in the serif. The exhibit carries the rest of the consulting
+furniture itself:
+
+- `takeaway` — the so-what bar under the panels. One sentence; it never
+  repeats the title.
+- `tag` — a draft marker ("Non-exhaustive · internal draft"). It moves to
+  the corner of the slide header.
+- `legend` — the categories the colours mean. Only the categories you
+  declare get a hue, and the legend draws each one.
+- `source` — abbreviations and the source of the numbers, under the board.
+
+The deck lays an exhibit out at the full stage width, tries a few widths,
+and keeps the one that fills the stage at the largest size. It never falls
+back to the stacked phone layout, so a slide keeps its composition on any
+screen. Keep each panel to three to six items; past that, split the claim
+into two slides. Put a plain slide (`bignumber`, `chart`, `divider`)
+between exhibits so the deck has a rhythm.
+
+The sample below shows the grammar of three slide shapes. Take the slides, their count, and their order from the request, never from this sample:
 
 ````md
 ## Part 1 — checkout is bleeding conversions

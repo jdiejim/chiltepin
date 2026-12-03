@@ -1,3 +1,4 @@
+import { exhibitCss } from './exhibitCss.js';
 import { HUES } from './svg/hues.js';
 
 /**
@@ -46,6 +47,10 @@ export const LIGHT_SET = `  /* The skin's role tokens (packages/render/DESIGN.md
   --code-kw:#d7a8e8; --code-str:#b5cfa6; --code-num:#e8c58f; --code-fn:#8fbde6; --code-ty:#e6cf8f; --code-com:#9aa3b5;
   --code-add:#b5cfa6; --code-add-bg:rgba(181,207,166,.14); --code-del:#e6b3ab; --code-del-bg:rgba(230,179,171,.14);
   --stage:#f3f1ec; --stage-glow:rgba(255,255,255,.6);
+  /* The navy emphasis panel (an exhibit banner, a dark card, a hub) and the text on it; the second
+     deliberate dark surface beside code. --label is the small-caps panel label of an exhibit;
+     --label-tint is its opaque wash (a highlighted table column), where ink, muted and label clear 4.5:1. */
+  --emph:#1c2640; --on-emph:#f7f6f2; --on-emph-soft:#b9c2d6; --label:#3a4aa0; --label-tint:#e6e8f3;
 `;
 
 export const DARK_SET = `  --paper:#15171d; --paper-2:#1d2028; --ink:#eceae4; --muted:#b4bac6; --soft:#9da5b3;
@@ -61,6 +66,8 @@ export const DARK_SET = `  --paper:#15171d; --paper-2:#1d2028; --ink:#eceae4; --
   --code-bg:#0e1015; --code-fg:#eceae4;
   /* The drawing well: a step below the panel, with a faint lift at the centre. */
   --stage:#121419; --stage-glow:rgba(236,234,228,.05);
+  /* Dark: the emphasis panel lifts above the page (a raised navy), so it stays the strongest panel. */
+  --emph:#2c3a5c; --on-emph:#f3f1ea; --on-emph-soft:#c3cbe0; --label:#a8b4ee; --label-tint:#22273a;
 `;
 
 /**
@@ -96,7 +103,9 @@ ${LIGHT_SET}${DARK_SET}  color-scheme:dark;
   --radius:6px;
   --font-display:"Inter","SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
   --font-body:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
-  --font-mono:"SF Mono",ui-monospace,Menlo,Consolas,"Courier New",monospace;}
+  --font-mono:"SF Mono",ui-monospace,Menlo,Consolas,"Courier New",monospace;
+  /* Slide action titles: a system serif, nothing to download. */
+  --font-serif:Georgia,"Iowan Old Style","Times New Roman",serif;}
 /* Light: the explicit choice (a root or docskin stamp) and the print look. */
 :root[data-theme="light"],[data-theme="light"] .docskin,.docskin[data-theme="light"]{
 ${LIGHT_SET}  color-scheme:light;
@@ -204,6 +213,12 @@ body{background:var(--white);color:var(--charcoal);font-family:var(--font-body);
 .docskin .t-badge{font-family:var(--font-mono);font-size:9px;font-weight:600;fill:var(--muted);color:var(--muted);}
 .docskin svg .t-name,.docskin svg .t-sub,.docskin svg .t-eyebrow,.docskin svg .t-arrow,.docskin svg .t-badge{paint-order:stroke;stroke:var(--paper);stroke-width:2.5px;stroke-linejoin:round;}
 .docskin svg .t-name{stroke-width:3px;}
+/* gantt: a workstream head, a note after a bar, a milestone flag (the label colour), and the now pill (paper on an ink pill). */
+.docskin .gt-group{font-family:var(--font-body);font-size:10px;font-weight:650;letter-spacing:.12em;text-transform:uppercase;fill:var(--ink);}
+.docskin .gt-note{font-family:var(--font-body);font-size:11px;font-weight:400;fill:var(--muted);}
+.docskin .gt-flag{font-family:var(--font-body);font-size:11px;font-weight:650;fill:var(--label);}
+.docskin .gt-now{font-family:var(--font-mono);font-size:8.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;fill:var(--paper);}
+.docskin svg .gt-group,.docskin svg .gt-note,.docskin svg .gt-flag{paint-order:stroke;stroke:var(--paper);stroke-width:2.5px;stroke-linejoin:round;}
 /* Colour modifiers for the type roles — the only colours a figure spends. */
 .docskin .c-ink{fill:var(--ink);color:var(--ink);} .docskin .c-muted{fill:var(--muted);color:var(--muted);} .docskin .c-soft{fill:var(--soft);color:var(--soft);}
 .docskin .c-accent{fill:var(--accent);color:var(--accent);} .docskin .c-negative{fill:var(--negative);color:var(--negative);} .docskin .c-link{fill:var(--link);color:var(--link);}
@@ -332,7 +347,10 @@ ${hueCss}
 .docskin .pres-table thead{background:var(--paper-2);color:var(--muted);}
 .docskin .pres-table th{padding:9px 12px;text-align:left;vertical-align:bottom;font-family:var(--font-mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.12em;font-weight:500;border-bottom:1px solid var(--rule-solid);}
 .docskin .pres-table th.r,.docskin .pres-table td.r{text-align:right;} .docskin .pres-table th.c,.docskin .pres-table td.c{text-align:center;}
-.docskin .pres-table th.hi{color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent);}
+/* A highlighted column (highlight on a column): the label wash down the whole column and the head in the label colour.
+   It is emphasis, not the answer, so an accent cell (highlight on a cell) still shows inside it. */
+.docskin .pres-table :is(th,td).col-hi{background-color:var(--label-tint);--t-stub:var(--label-tint);-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.docskin .pres-table th.col-hi{color:var(--label);font-weight:600;}
 .docskin .pres-table td{padding:8px 12px;vertical-align:top;border-bottom:1px solid var(--rule-table);} .docskin .pres-table tbody tr:last-child td{border-bottom:none;}
 .docskin .pres-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--paper-2) 50%,transparent);}
 .docskin .pres-table td.lead{font-weight:600;color:var(--ink);}
@@ -360,6 +378,7 @@ ${hueCss}
 .docskin .pres-table .t-bar{flex:1 1 auto;min-width:40px;height:6px;border-radius:1px;background:var(--rule);}
 .docskin .pres-table .t-fill{display:block;height:100%;border-radius:1px;background:color-mix(in srgb,var(--muted) 60%,transparent);}
 .docskin .pres-table .t-v{flex:none;text-align:right;}
+.docskin .pres-table td.col-hi .t-fill{background:var(--label);}
 .docskin .pres-table td.hi .t-fill{background:var(--accent);}
 /* A group row labels the rows under it; the label stays in view while the table scrolls. */
 .docskin .pres-table tr.t-grp>th{padding:16px 12px 6px;font-size:.77em;font-weight:600;color:var(--ink);background:var(--paper);border-bottom:1px solid var(--rule-solid);}
@@ -372,7 +391,7 @@ ${hueCss}
    (scroll-driven: a table that fits, or a browser without the feature, draws
    a plain table). */
 .docskin .tbl-scroll>.pres-table tbody tr:nth-child(even){background:none;}
-.docskin .tbl-scroll>.pres-table{--t-stub:var(--paper);} .docskin .tbl-scroll>.pres-table thead{--t-stub:var(--paper-2);} .docskin .tbl-scroll>.pres-table thead th{background-color:var(--paper-2);}
+.docskin .tbl-scroll>.pres-table{--t-stub:var(--paper);} .docskin .tbl-scroll>.pres-table thead{--t-stub:var(--paper-2);} .docskin .tbl-scroll>.pres-table thead th{background-color:var(--paper-2);} .docskin .tbl-scroll>.pres-table thead th.col-hi{background-color:var(--label-tint);}
 .docskin .tbl-scroll>.pres-table td.hi:first-child{background-image:linear-gradient(var(--accent-tint),var(--accent-tint));}
 .docskin .tbl-scroll>.pres-table tbody tr:not(.t-grp):hover>td:not(.hi){background-image:linear-gradient(color-mix(in srgb,var(--ink) 4%,transparent),color-mix(in srgb,var(--ink) 4%,transparent));}
 @keyframes docskin-tstub{from{box-shadow:inset -1px 0 0 transparent;}3%,to{box-shadow:inset -1px 0 0 var(--rule-solid);background-color:var(--t-stub);}}
@@ -586,6 +605,12 @@ ${hueCss}
 .docskin .cycle-center text{font-family:var(--font-mono);font-size:12px;font-weight:600;text-anchor:middle;fill:var(--gray);}
 .docskin .pyr-label{font-family:var(--font-display);font-size:12.5px;font-weight:700;fill:var(--ink);text-anchor:middle;}
 .docskin .pyr-desc{font-family:var(--font-body);font-size:10px;fill:var(--ink);text-anchor:middle;}
+/* The phone form of a pyramid: HTML bands, widest at the base, text at full size. */
+.docskin .pyr-rows{display:none;list-style:none;margin:0;padding:0;flex-direction:column;align-items:center;gap:4px;}
+.docskin .pyr-row{width:var(--w);display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;padding:9px 12px;border:1px solid var(--hue-blue);border-radius:4px;background:color-mix(in srgb,var(--hue-blue) var(--mix),var(--paper));}
+.docskin .pyr-row-label{font-family:var(--font-display);font-size:13.5px;font-weight:700;line-height:1.3;color:var(--ink);}
+.docskin .pyr-row-desc{font-size:12.5px;line-height:1.4;color:var(--ink);}
+@media(max-width:640px){.docskin .diagram:has(.pyr-rows)>.diagram-stage{display:none;}.docskin .pyr-rows{display:flex;}}
 /* indented tree */
 .docskin .tree-list{margin:10px 0;font-size:13px;}
 .docskin .tree-row{display:flex;align-items:baseline;padding:3px 0;}
@@ -869,6 +894,22 @@ a.link-chip:hover,a.st-link:hover{text-decoration:underline;}
 .docskin .fig{margin:22px 0;border:1px solid var(--rule-solid);border-radius:6px;background:var(--paper);padding:14px;box-shadow:none;}
 .docskin .fig-img{display:block;max-width:100%;height:auto;border-radius:4px;margin:0 auto;}
 .docskin .fig-cap{font-size:13px;color:var(--muted);margin-top:10px;line-height:1.5;}
+/* figure callouts: numbered badges on the image (paper on the label colour, a paper ring so a badge reads on any
+   screenshot) and the key that explains each number, beside the image or under it (always under on a narrow card).
+   The card is a size container, so a shrink-wrapping host sizes it from the 720px fallback, never from nothing. */
+.docskin .fig-callouts{container-type:inline-size;contain-intrinsic-inline-size:720px;}
+.docskin .fig-callouts .fig-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,32%);gap:18px 28px;align-items:center;}
+.docskin .fig-callouts.fig-key-below .fig-body{grid-template-columns:minmax(0,1fr);}
+@container (max-width:560px){.docskin .fig-callouts .fig-body{grid-template-columns:minmax(0,1fr);} .docskin .fig-pin{width:18px;height:18px;font-size:10px;}}
+.docskin .fig-shot{position:relative;width:fit-content;max-width:100%;margin:0 auto;}
+.docskin .fig-shot>.fig-img{margin:0;}
+.docskin .fig-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--label);color:var(--paper);font-family:var(--font-body);font-size:11.5px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.docskin .fig-pin{position:absolute;transform:translate(-50%,-50%);box-shadow:0 0 0 2px var(--paper);}
+.docskin .fig-key{list-style:none;margin:0;padding:0;display:grid;gap:14px;align-content:start;}
+.docskin .fig-key-item{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;align-items:start;}
+.docskin .fig-key-text{display:flex;flex-direction:column;gap:2px;padding-top:2px;}
+.docskin .fig-key-title{font-size:13.5px;font-weight:600;line-height:1.35;color:var(--ink);}
+.docskin .fig-key-body{font-size:12.5px;line-height:1.45;color:var(--muted);}
 /* diff (unified diff on the dark editor surface) */
 .docskin .diff-pre{padding:14px 0;}
 .docskin .df-line{display:block;padding:0 20px;color:var(--code-fg);}
@@ -1658,4 +1699,5 @@ a.link-chip:hover,a.st-link:hover{text-decoration:underline;}
 @media(max-width:720px){.docskin .code-grid{grid-template-columns:1fr;}}
 .docskin .code-eyebrow{font-size:8.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--code-muted);}
 .docskin .code-cap{font-size:12px;color:var(--muted);line-height:1.45;padding:8px 16px 9px;background:var(--paper);border-top:1px solid var(--rule-solid);}
-.docskin .code-cap-group{border:0;background:none;padding:0 2px;margin:-10px 0 18px;}`;
+.docskin .code-cap-group{border:0;background:none;padding:0 2px;margin:-10px 0 18px;}
+${exhibitCss}`;

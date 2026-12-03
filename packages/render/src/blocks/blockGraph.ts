@@ -148,21 +148,6 @@ function pathLabel(name: string): string {
 }
 
 /**
- * The arrowheads of the path hues the diagram uses: a filled head and an open
- * (async) head per hue. The skin's shared heads are `muted` only.
- */
-function pathMarkers(hues: Iterable<Hue>): string {
-  let d = '';
-  for (const h of new Set(hues)) {
-    const c = hueInk(h);
-    d +=
-      `<marker id="skPath-${h}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>` +
-      `<marker id="skPathOpen-${h}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9" fill="none" stroke="${c}" stroke-width="1.6"/></marker>`;
-  }
-  return d === '' ? '' : `<defs>${d}</defs>`;
-}
-
-/**
  * An edge's stroke: the skin's style for its `kind`, in its path's hue when it
  * has one. Error and forbidden edges keep `negative` on any path.
  */
@@ -1365,7 +1350,7 @@ function renderGrid(data: Data, entry: readonly string[]): { svg: string; legend
     countPhrase(edges.length, 'connection'),
   ]);
   const hues = pathHues(edges);
-  let s = `<svg viewBox="0 0 ${width} ${height}"${a11y.attrs}${gridMeta}>${a11y.title}${pathMarkers(hues.values())}`;
+  let s = `<svg viewBox="0 0 ${width} ${height}"${a11y.attrs}${gridMeta}>${a11y.title}`;
 
   // Group panels (shared drawing across the grid diagrams).
   s += gridGroupsSvg(groups, {
@@ -1557,7 +1542,7 @@ function renderLayered(data: Data, entry: readonly string[]): { svg: string; leg
   ]);
   const hues = pathHues(edges);
   let s =
-    `<svg viewBox="0 0 ${width} ${height}"${a11y.attrs}>${a11y.title}${pathMarkers(hues.values())}` +
+    `<svg viewBox="0 0 ${width} ${height}"${a11y.attrs}>${a11y.title}` +
     // The system boundary: a dashed hairline, the label as an eyebrow.
     `<rect x="${outerPad}" y="${outerPad}" width="${width - outerPad * 2}" height="${height - outerPad * 2}" rx="8" fill="none" stroke="var(--rule-solid)" stroke-width="1" stroke-dasharray="4 3"/>`;
   if (data.systemLabel !== undefined) {

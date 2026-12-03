@@ -6,11 +6,37 @@
 import { describe, expect, it } from 'vitest';
 import { describeBlockSchema, parseDocument, templateBody, type Segment } from 'chiltepin-core';
 import { newItemForList } from '../direct/paths.js';
-import { needsBlockDeleteConfirm, needsPartDeleteConfirm } from './confirmDelete.js';
+import { confirmKeyAction, needsBlockDeleteConfirm, needsPartDeleteConfirm } from './confirmDelete.js';
 
 function seg(src: string): Segment {
   return parseDocument(src, 'd').segments[0] as Segment;
 }
+
+describe('confirmKeyAction (delete popover keys)', () => {
+  const button = { tagName: 'BUTTON' } as unknown as EventTarget;
+  const input = { tagName: 'INPUT' } as unknown as EventTarget;
+  const textarea = { tagName: 'TEXTAREA' } as unknown as EventTarget;
+
+  it('Esc cancels, wherever focus is', () => {
+    expect(confirmKeyAction({ key: 'Escape', target: button })).toBe('cancel');
+    expect(confirmKeyAction({ key: 'Escape', target: input })).toBe('cancel');
+  });
+
+  it('a second ⌫ or Delete confirms', () => {
+    expect(confirmKeyAction({ key: 'Backspace', target: button })).toBe('confirm');
+    expect(confirmKeyAction({ key: 'Delete', target: null })).toBe('confirm');
+  });
+
+  it('⌫ typed in a field deletes a character, not the block', () => {
+    expect(confirmKeyAction({ key: 'Backspace', target: input })).toBeNull();
+    expect(confirmKeyAction({ key: 'Delete', target: textarea })).toBeNull();
+  });
+
+  it('leaves every other key alone — ⏎ activates the focused button', () => {
+    expect(confirmKeyAction({ key: 'Enter', target: button })).toBeNull();
+    expect(confirmKeyAction({ key: 'a', target: button })).toBeNull();
+  });
+});
 
 describe('needsBlockDeleteConfirm', () => {
   it('empty or whitespace-only prose deletes without a confirm', () => {

@@ -103,9 +103,7 @@ export function renderUsecase(data: BlockDataMap['usecase']): string {
     countPhrase(data.cases.length, 'use case'),
   ]);
   let s = `<svg viewBox="0 0 ${L.width} ${L.height}"${a11y.attrs}>${a11y.title}`;
-  s +=
-    `<defs><marker id="ucTri" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,1 L13,7 L1,13 z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2" stroke-linejoin="round"/></marker></defs>`;
+  // The generalisation triangle (`ucTri`) is in the shared defs (svg/defs.ts).
 
   // The subject.
   const b = L.bound;

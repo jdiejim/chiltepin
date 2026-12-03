@@ -16,7 +16,9 @@
  */
 
 import type { Diagnostic } from './diagnostics.js';
+import { inlineMdStrings } from './inline.js';
 import { headingIds, headingSlug } from './slug.js';
+import { closesFence, fenceMarker, type FenceMarker } from './splitter.js';
 import { closest } from './suggest.js';
 import type { Document } from './types.js';
 import { stripHeadingMarkers, trailingHeading } from './validate.js';
@@ -43,19 +45,31 @@ export interface LinkTarget {
   readonly local: boolean;
 }
 
-/** Blocks that render a text field as inline Markdown (a link there is a real link). */
-const INLINE_MD_BLOCKS: ReadonlySet<string> = new Set(['callout', 'pullquote', 'prose', 'scqa']);
-
 /** `[text](href)` or `[text](href "title")`, not an image (`![…](…)`). */
 const LINK_RE = /(?<!!)\[((?:[^\][\n]|\[[^\]\n]*\])*)\]\(\s*<?([^\s)>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 
 const blank = (s: string): string => s.replace(/[^\n]/g, ' ');
 
-/** Same character offsets, with fenced code blocks blanked. */
+/**
+ * Same character offsets, with fenced code blocks blanked. A fence is read
+ * the way the splitter reads one (`fenceMarker` / `closesFence`): it closes
+ * on a bare marker of the same character that is at least as long, and a
+ * fence with no closer runs to the end of the run, as the Markdown renderer
+ * draws it.
+ */
 function maskFences(text: string): string {
-  // A backtick fence's info string holds no backtick (CommonMark), so
-  // "```mermaid; `erd` accepts ```dbml" in a list item is text, not a fence.
-  return text.replace(/^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, blank);
+  let open: FenceMarker | undefined;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (open === undefined) {
+        open = fenceMarker(line);
+        return open === undefined ? line : blank(line);
+      }
+      if (closesFence(line, open)) open = undefined;
+      return blank(line);
+    })
+    .join('\n');
 }
 
 /**
@@ -85,27 +99,22 @@ function linksIn(text: string, line: number, out: ProseLink[]): void {
   }
 }
 
-function blockStrings(data: unknown, out: string[] = []): string[] {
-  if (typeof data === 'string') out.push(data);
-  else if (Array.isArray(data)) for (const v of data) blockStrings(v, out);
-  else if (typeof data === 'object' && data !== null) for (const v of Object.values(data)) blockStrings(v, out);
-  return out;
-}
-
 /**
- * Every Markdown link in a document's prose: the Markdown runs, plus the
- * text of the blocks that render inline Markdown (`callout`, `pullquote`,
- * `prose`, `scqa`). Links inside code (fenced or inline) are not links.
+ * Every Markdown link in a document's prose: the Markdown runs, plus every
+ * block field that renders inline Markdown (`INLINE_MD_FIELDS`: a callout
+ * body, a table cell, an exhibit text, …). The field list is the renderer's
+ * own, so a link the page draws is a link this check reads. Links inside
+ * code (fenced or inline) are not links.
  */
 export function proseLinks(doc: Document): ProseLink[] {
   const out: ProseLink[] = [];
   for (const seg of doc.segments) {
     if (seg.kind === 'markdown') {
       linksIn(seg.text, seg.line, out);
-    } else if (INLINE_MD_BLOCKS.has(seg.kind) && seg.parseError === undefined) {
+    } else if (seg.parseError === undefined) {
       // A block string has no offset into the file: the link sits on the fence.
       const found: ProseLink[] = [];
-      for (const s of blockStrings(seg.data)) linksIn(s, seg.line, found);
+      for (const field of inlineMdStrings(seg.kind, seg.data)) linksIn(field.text, seg.line, found);
       out.push(...found.map((l) => ({ ...l, line: seg.line, column: 1 })));
     }
   }

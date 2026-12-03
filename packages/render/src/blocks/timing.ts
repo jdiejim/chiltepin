@@ -23,6 +23,7 @@ import { renderLegend, type LegendItem } from '../svg/legend.js';
 import type { Mark } from '../svg/dsTone.js';
 import { countPhrase, svgName } from '../svg/svgTitle.js';
 import { cutTitle, ellipsize, FONT } from '../svg/wrapText.js';
+import { flatSpan } from './chartScale.js';
 import { diagramFrame } from './frame.js';
 
 type TimingData = BlockDataMap['timing'];
@@ -125,7 +126,9 @@ export function renderTiming(data: TimingData): string {
   ];
   const tMin = Math.min(...times);
   const tMax = Math.max(...times);
-  const step = niceStep(Math.max(tMax - tMin, 1e-9));
+  // One instant (every time equal) opens a window as wide as the value: a
+  // step of a billionth rounds away and every x is NaN.
+  const step = niceStep(flatSpan(tMin, tMax));
   const lo = round6(Math.floor(tMin / step) * step);
   const hi = round6(Math.max(Math.ceil(tMax / step) * step, lo + step));
   const ticks: number[] = [];

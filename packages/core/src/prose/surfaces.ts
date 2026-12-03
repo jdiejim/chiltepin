@@ -109,9 +109,10 @@ function unitFromLines(lines: readonly ParaLine[]): ProseUnit | undefined {
 
 /**
  * The open fenced-code marker, if any — shared across a document's markdown
- * segments so an example fence that the block parser split apart (a typed
- * fence inside a longer ```` fence becomes its own segment) still masks
- * everything up to its true closing marker.
+ * segments. The splitter keeps a closed fence whole inside one prose run (a
+ * typed fence shown as an example in a longer ```` fence stays prose), so
+ * the state outlives a run only for a marker that never closes: everything
+ * after it is then left alone, up to a closing marker if one comes.
  */
 interface FenceState {
   open: { readonly char: string; readonly len: number } | undefined;
@@ -331,7 +332,7 @@ export function collectProseUnits(doc: Document): ProseUnit[] {
       continue;
     }
     first = false;
-    // A typed segment inside an open markdown fence is example content.
+    // A typed segment after a marker that never closed: left alone (see FenceState).
     if (fence.open !== undefined) continue;
     if (seg.parseError !== undefined) continue;
     units.push(...blockUnits(seg));

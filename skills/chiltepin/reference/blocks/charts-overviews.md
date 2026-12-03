@@ -10,8 +10,7 @@ Network (`graph`, `mindmap`); hierarchy and proportion (`tree`, `pyramid`,
 `chart` kinds); causes behind one outcome (`fishbone`).
 **Answers**: What changes over time? How does the whole split? Where does the
 volume go? Where do items sit on two axes? What causes this?
-**Not this family**: one headline number → `bignumber`; a few KPIs → `stats`; exact values →
-`table`; boundaries → architecture.md.
+**Not this family**: one number → `bignumber`; KPIs → `stats`; exact values → `table`; boundaries → architecture.md.
 
 #### `graph` — node-link graph
 Nodes and edges on a grid, no nesting; `weight` renders on the edge pill.
@@ -28,8 +27,9 @@ this break down? `tree`, not `bintree`, for hierarchies; `fishbone` for causes.
 One `center`, branches right and left, children; `accent` on one branch is the focus.
 Answers: what belongs to this topic? `tree` for a directed hierarchy; `fishbone` for causes.
 #### `gantt` — schedule bars
-Task bars across named periods, tinted by `kind`. Answers: what runs when?
-`gantt`, not `timeline`, when bars span periods.
+Bars across named periods. `group: true` rows head workstreams; `cat` takes a `legend` look
+(`style: dashed` for planned work); `bands` shade a freeze; `milestones` flag a date; `now`
+marks today. Answers: what runs when? `gantt`, not `timeline`, when bars span periods.
 #### `chart` — a data chart (bar / stacked / line / area / scatter / donut / pie / gauge / radar / waterfall / funnel / pareto / histogram / bell / boxplot / bullet / dumbbell)
 `labels` + `series` drive bar, stacked, line, area, radar, dumbbell, and category
 scatter; `items` drive donut, pie, gauge, waterfall, funnel, pareto; `points` drive a

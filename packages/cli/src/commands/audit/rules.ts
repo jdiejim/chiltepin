@@ -58,7 +58,6 @@ export function deriveRecommendations(
       rationale: `The repo has ${parts.join(' and ')}. An overview shows how they connect.`,
       confidence: 'high',
       citations: archCites,
-      template: 'system-design',
     });
   } else if (entryCount >= 1 && evidence.externals.length >= 5) {
     out.push({
@@ -67,7 +66,6 @@ export function deriveRecommendations(
       rationale: `The code talks to ${evidence.externals.length} external services from ${entryCount} entrypoint(s). An overview maps the boundary.`,
       confidence: 'medium',
       citations: cite([...archCites, ...evidence.externals.map((e) => e.file)]),
-      template: 'system-design',
     });
   }
 
@@ -79,7 +77,6 @@ export function deriveRecommendations(
       rationale: `The repo defines ${evidence.schemas.length} schema file(s). A data-model doc explains the entities.`,
       confidence: 'high',
       citations: cite(evidence.schemas.map((s) => s.file)),
-      template: 'data-model',
     });
   }
 
@@ -92,7 +89,6 @@ export function deriveRecommendations(
       rationale: `The audit found ${routeCount} route(s). A flow doc traces each request path.`,
       confidence: routeCount >= 3 ? 'high' : 'low',
       citations: cite(evidence.routes.map((r) => r.file)),
-      template: 'service-overview',
     });
   }
 
@@ -105,7 +101,6 @@ export function deriveRecommendations(
       rationale: `An OpenAPI spec exists (${openapi[0]?.file}). An API reference doc can stay in sync with it.`,
       confidence: 'high',
       citations: cite(openapi.map((s) => s.file)),
-      template: 'api-spec',
     });
   } else if (routeCount >= 5) {
     out.push({
@@ -114,7 +109,6 @@ export function deriveRecommendations(
       rationale: `The audit found ${routeCount} routes and no OpenAPI spec. An API reference documents them.`,
       confidence: 'medium',
       citations: cite(evidence.routes.map((r) => r.file)),
-      template: 'api-spec',
     });
   }
 
@@ -128,7 +122,6 @@ export function deriveRecommendations(
       rationale: `${god.name} has ${god.degree} inbound dependencies. A dependency map shows what breaks when it changes.`,
       confidence: 'medium',
       citations: cite([god.file].filter((f) => f !== '')),
-      template: 'system-design',
     });
   }
 
@@ -148,7 +141,6 @@ export function deriveRecommendations(
           (f): f is string => f !== undefined,
         ),
       ),
-      template: 'onboarding',
     });
   }
 

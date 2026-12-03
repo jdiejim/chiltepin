@@ -55,7 +55,7 @@ describe('memoryVault', () => {
 
     const late = await memoryVault.saveDoc('race', 'three\n', first.hash);
     expect(late.ok).toBe(false);
-    if (late.ok) throw new Error('expected a conflict');
+    if (late.ok || !('conflict' in late)) throw new Error('expected a conflict');
     expect(late.conflict.currentSource).toBe('two\n');
   });
 

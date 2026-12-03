@@ -237,6 +237,7 @@ const ACCENT: Record<BlockType, AccentRule> = {
   checklist: { source: 'author', catalogMax: 1, why: 'the item the author marked `partial` — neither pass nor fail, the one to look at' },
   chevrons: { source: 'author', catalogMax: 1, why: 'the step the author named as `current`' },
   roadmap: { source: 'author', catalogMax: 2, oneThingManyMarks: true, why: 'the items the author marked `status: current` — the outline and the bold label of each' },
+  exhibit: { source: 'author', catalogMax: 2, why: 'the card the author marked `tone: focus` — its outline and its number' },
   // ── business & decisions
   matrix: NONE,
   anatomy: NONE,
@@ -303,6 +304,9 @@ const GROWERS: Record<string, (n: number, marked: boolean) => string> = {
     'lanes: [Sales, Ops]\nsteps:\n' +
     range(n).map((i) => `  - { id: s${i}, lane: ${i % 2 === 0 ? 'Sales' : 'Ops'}, label: Step ${i}${marked ? ', accent: true' : ''} }`).join('\n') +
     '\nlinks:\n' + range(n).slice(1).map((i) => `  - s${i - 1} -> s${i}`).join('\n'),
+  exhibit: (n, marked) =>
+    'panels:\n  - layout: grid\n    cols: 3\n    cards:\n' +
+    range(n).map((i) => `      - { title: Card ${i}, body: body ${i}${marked ? ', tone: focus' : ''} }`).join('\n'),
   timeline: (n, marked) => 'items:\n' + range(n).map((i) => `  - { label: Q${i}, desc: item ${i}, status: ${marked ? 'current' : 'done'} }`).join('\n'),
   rollout: (n, marked) => 'stages:\n' + range(n).map((i) => `  - { name: stage ${i}, status: ${marked ? 'current' : 'done'}, traffic: ${i} }`).join('\n'),
   erd: (n) => 'entities:\n' + range(n).map((i) => `  - { name: e${i}, columns: [id uuid pk] }`).join('\n') + '\nrelations:\n' + range(n).slice(1).map((i) => `  - { from: e${i}, to: e0, card: "N:1" }`).join('\n'),

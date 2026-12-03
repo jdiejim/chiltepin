@@ -1,6 +1,6 @@
 # Architecture
 
-Chiltepin is a documentation-as-code system. A pnpm monorepo of four published packages — `chiltepin-core`, `chiltepin-render`, `chiltepin-studio`, and `chiltepin` — where dependencies always point inward toward a pure `chiltepin-core`. **107 canonical block types** (plus 12 permanent aliases for merged old names), each with a zod schema, a typed renderer entry, and (where applicable) shared layout / SVG utilities.
+Chiltepin is a documentation-as-code system. A pnpm monorepo of four published packages — `chiltepin-core`, `chiltepin-render`, `chiltepin-studio`, and `chiltepin` — where dependencies always point inward toward a pure `chiltepin-core`. **108 canonical block types** (plus 12 permanent aliases for merged old names), each with a zod schema, a typed renderer entry, and (where applicable) shared layout / SVG utilities.
 
 ## Guiding principle
 
@@ -9,7 +9,7 @@ Chiltepin is a documentation-as-code system. A pnpm monorepo of four published p
 ## Layering
 
 ```
-chiltepin-core   ← pure: parse, schemas (107 + aliases), validate, resolve, edit ops. No I/O.
+chiltepin-core   ← pure: parse, schemas (108 + aliases), validate, resolve, edit ops. No I/O.
 chiltepin-render ← chiltepin-core. HTML + slide decks out. No DOM, no browser. One look; dark by default.
 chiltepin-studio ← @chiltepin/{core, render}. Browser SPA (Vite/React), ships built static assets.
 chiltepin (CLI)   ← @chiltepin/{core, render, studio}. Ink TUI. PDF (Playwright) + sync I/O (OpenAPI, CSV). Owns process.exit.
@@ -31,7 +31,7 @@ The block registry in `chiltepin-core` is the architectural backbone:
 ```ts
 export const blockSchemas = {
   meta, callout, table, sequence, erd, userstory, timeline, kanban, statustable,
-  // … one entry per block type — 107 in total, across 13 families.
+  // … one entry per block type — 108 in total, across 13 families.
   // The full list is `BLOCK_TYPES` in `core/src/types.ts`.
 } as const satisfies Record<BlockType, ZodTypeAny>;
 
@@ -60,6 +60,10 @@ Twelve former block types merged into canonical ones (`infra`/`event`/`ddd`/`net
 - **Validation** surfaces the mapping as a `W_ALIAS_TYPE` warning — informational; warnings never fail `chiltepin check`.
 - **Editing stays faithful**: edit ops never rewrite fence lines, so aliased fences survive studio editing byte-for-byte; new insertions always write canonical names.
 
+## Fences inside fences
+
+The splitter reads fences the way Markdown does (`core/src/splitter.ts`, `fenceRegions`). A plain fence — one whose tag is not a block type — runs to a bare closing marker of the same character and at least the same length, and everything inside it is prose. So a typed fence shown as an example inside a four-backtick or tilde fence is not a live block: it is not validated, its `id` is not registered, and the edit ops do not see it. A plain marker with no closer opens nothing, so the blocks after it stay blocks. A leading byte order mark is skipped, so it never hides the first fence. `W_SUSPECT_BLOCK` warns on a tag that is a near miss of a block type (`sequnce`), and never on a code-language tag (`ts`, `sql`, `yaml`).
+
 ## Mermaid input dialect
 
 A ```` ```mermaid ```` fence is a second input syntax for five block types, not a block type of its own. The splitter reads the body's first meaningful line: `sequenceDiagram` → `sequence`, `flowchart` / `graph` → `flow`, `erDiagram` → `erd`, `stateDiagram` / `stateDiagram-v2` → `state`, `pie` → `chart`; the segment carries `sourceType: 'mermaid'`. Any other Mermaid grammar stays prose (rendered as a plain code block). The parser converts the body through `core/src/mermaid/` (one file per grammar, `convertMermaid` as the entry) into exactly the data the block schema accepts, then normalizes it like a YAML body — validation and rendering never see the dialect. A line outside the subset is `E_PARSE_MERMAID`, positioned like `E_PARSE_YAML`. The one exception to "edit ops never rewrite fences": `replaceBlockBody` on a Mermaid segment writes the canonical tag, because YAML is the canonical form on disk and the new body is YAML (`editableBodyYaml(seg)` gives an editor the YAML to start from). The supported subset is documented for authors in the skill's `reference/mermaid.md`.
@@ -70,7 +74,7 @@ Block types are grouped into 13 families (`BLOCK_FAMILIES` / `BLOCK_FAMILY` in t
 
 | Family | Blocks |
 | --- | --- |
-| Narrative & prose (11) | `meta` `callout` `prose` `glossary` `pullquote` `layers` `figure` `faq` `divider` `bignumber` `takeaways` |
+| Narrative & prose (12) | `meta` `callout` `prose` `glossary` `pullquote` `layers` `figure` `faq` `divider` `bignumber` `takeaways` `exhibit` |
 | Tables & code (5) | `table` `stats` `code` `slo` `benchmark` |
 | API (3) | `endpoint` `packet` `eventcontract` |
 | Architecture (9) | `c4` `uml` `frontend` `cluster` `block` `felogic` `archmap` `usecase` `pkg` |
@@ -92,6 +96,7 @@ Block types are grouped into 13 families (`BLOCK_FAMILIES` / `BLOCK_FAMILY` in t
 - Each block renderer maps schema data to HTML or SVG with shared layout utilities.
 - SVG diagrams use integer-only coordinates so snapshots are byte-deterministic.
 - Diagrams are wrapped in a `<div class="diagram">` frame with a colour-coded tag pill (e.g. `POST`, `C4`, `SEQUENCE`) and optional title / description / figure number.
+- An `exhibit` is the exception: it is its own board (`blocks/exhibit.ts`, `exhibitCss.ts`) — panels on a CSS grid, each holding one primitive or a nested block drawn by its own renderer, with CSS-only connectors (arrow tracks, bracket rails, chain arrows). HTML, not SVG, so text reflows; a container query stacks it on a narrow screen, and a deck lays it out at stage width and scales it (`deck.ts` › `fit`).
 - Each typed block is wrapped in a `.section-block` with a `SECTION NN · LABEL` eyebrow.
 
 Shared SVG utilities live under `packages/render/src/svg/`:
@@ -140,6 +145,7 @@ Stable codes that the CLI can sort, filter, and format:
 | `E_UNKNOWN_BLOCK` | error | Defensive (splitter should prevent) |
 | `E_ENCODING` | error | The file on disk is not UTF-8 (CLI-only — it is the layer that reads files) |
 | `E_RENDER` | error | A renderer threw while drawing a block; names the document and the block (CLI-only, around `chiltepin-render`) |
+| `E_PAGE_COLLISION` | error | Two documents need one output page: `index.md` and the site index, or `foo.slides.md` and the deck of `foo.md`. `check` reports it; `build` leaves the later document out and exits 1 (CLI-only, `commands/conventions.ts`) |
 | `W_EMPTY_BLOCK` | warn | Typed block with empty body |
 | `W_SUSPECT_BLOCK` | warn | Fence tag looks like a typo of a real block type (rendered as plain text; carries a did-you-mean suggestion) |
 | `W_ALIAS_TYPE` | warn | Fence uses one of the 12 permanent alias names (e.g. `waterfall`) — parsed and rendered as its canonical type; informational only |
@@ -150,11 +156,11 @@ Stable codes that the CLI can sort, filter, and format:
 | `E_DANGLING_LINK` | error | A Markdown link in prose (`[text](#id)`, `[text](doc#id)`, `[text](./x.md#id)`) names a doc, block id, or heading id that does not exist. Heading ids follow `core/src/slug.ts`, shared with the renderer |
 | `W_ORPHAN_NODE` · `W_EMPTY_GROUP` · `W_DUP_EDGE` | warn | Graph hygiene: a node with no edges in a block that has edges; a group whose cells hold no node; the same edge written twice (`core/src/graphLints.ts`) |
 | `W_DECISION_LABEL` · `W_ERROR_INTO_SUCCESS` · `W_IDLE_ACTOR` | warn | Graph meaning: a `flow` decision with an unlabelled branch; an exit whose edges say the opposite of its name (a success end reached only by `-x->`, a failure end that draws as the happy path); a `sequence` actor in no message |
-| `W_TEMPLATE_ECHO` | warn | A doc keeps a real share of a `chiltepin new` template's example text (`core/src/templateEcho.ts`). Silent when `meta.status` is `example` |
 | `W_INLINE_UNKNOWN` | warn | Inline styling the renderer cannot draw: an icon-shaped `:name:` that names no icon, a `[text]{.class}` class outside the allowlist or a class list that mixes two styles, or an unknown `list` / `drivers` `icon`. Reads prose and every field in `INLINE_MD_FIELDS` (`core/src/inline.ts`, `inlineLint.ts`); carries did-you-mean suggestions |
 | `W_HIGHLIGHT_OVERUSE` | warn | More than two `==highlights==` in one section (prose plus the inline-Markdown fields of its blocks) |
+| `W_LAYOUT_REPEAT` | warn | An `exhibit` with the same composition (its panels' contents, in order) as the exhibit before it, or a composition used three times in one doc. `lintExhibits` (`core/src/exhibitLints.ts`) also reports an exhibit's unused legend category, an arrow with no panel on one side, a one-item bracket (`W_ORPHAN_NODE`), and a grid wider than its panels (`W_EMPTY_GROUP`) |
 
-The lints that are not schema checks (`lintGenericLabels`, the prose, inline-styling, density, graph, link, and template-echo lints) run through one `lintDocument()` in core, which both `chiltepin check` and Studio call. `chiltepin review <file>` runs every check, renders each block in light, dark, phone, and print, measures cut and overlapping text, and writes a contact sheet.
+The lints that are not schema checks (`lintGenericLabels`, the prose, inline-styling, density, graph, and link lints) run through one `lintDocument()` in core, which both `chiltepin check` and Studio call. `chiltepin review <file>` runs every check, renders each block in light, dark, phone, and print, measures cut and overlapping text, and writes a contact sheet.
 
 Uniform shape: `{ file, line?, level, code, message, value? }`.
 

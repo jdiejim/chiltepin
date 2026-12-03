@@ -220,11 +220,11 @@ chiltepin check --strict-prose  # also fail on prose warnings
 chiltepin review docs/design.md # what the reader sees, block by block (exit 1 on cut or overlapping text)
 ```
 
-Warnings flag crowded or too-wide diagrams, unconnected nodes, duplicate edges, unlabelled decision branches, placeholder names, unedited template text, and unclear prose. Validation checks structure and references; it cannot verify your system's technical facts.
+Warnings flag crowded or too-wide diagrams, unconnected nodes, duplicate edges, unlabelled decision branches, placeholder names, and unclear prose. Validation checks structure and references; it cannot verify your system's technical facts.
 
 ## Pick the block that answers the question
 
-**107 block types across 13 families.** Architecture and flows are only the start.
+**108 block types across 13 families.** Architecture and flows are only the start.
 
 | Reader's question | Reach for |
 | --- | --- |
@@ -249,7 +249,7 @@ Run `chiltepin block` to browse the catalog, or `chiltepin demo architecture` to
 | API reference | `endpoint` `eventcontract` `packet` `code` |
 | Quality, audits, performance | `audit` `checklist` `perfbudget` `percentiles` `threatmodel` `slo` `benchmark` `risk` |
 | Charts | `chart` (bar · line · area · scatter · donut · pie · gauge · radar · waterfall · funnel · pareto · histogram · bell · boxplot · bullet · dumbbell) `heatmap` `sankey` `treemap` `slopegraph` `quadrant` |
-| Decks & decisions | `scqa` `takeaways` `bignumber` `options` `harvey` `scorecard` `scenarios` `chevrons` `roadmap` `swot` `okr` `wardley` |
+| Decks & decisions | `exhibit` `scqa` `takeaways` `bignumber` `options` `harvey` `scorecard` `scenarios` `chevrons` `roadmap` `swot` `okr` `wardley` |
 | Planning | `userstory` `storymap` `kanban` `timeline` `gantt` `rollout` `changelog` `statustable` `agenda` |
 | Design systems | `wireframe` `palette` `typescale` `dodont` `inventory` `frontend` `felogic` |
 | Algorithms | `array` `linkedlist` `bintree` `hashmap` `graph` |
@@ -266,7 +266,7 @@ Typed blocks across 13 families. Every field, enum, and terse form: `chiltepin b
 | Command | What it does |
 |---|---|
 | `chiltepin init` | Scaffold `chiltepin.config.json` + two starter docs (`--force` overwrites) |
-| `chiltepin new [name]` | Scaffold a whole doc (`adr`, `runbook`, …) or one block |
+| `chiltepin new [type]` | Scaffold one block (`sequence`, `erd`, …) to start from |
 | `chiltepin check [globs]` | Validate — schemas, refs, links, ids, density, fit, graph, prose, lens lints (`--json`) |
 | `chiltepin review <file>` | Check one doc and look at every block as the reader sees it: fit, cut, overlap, tiny, print; writes a contact sheet and `review.json` (`-o`, `--json`; exit 1 on an error) |
 | `chiltepin block [type]` | The reference: every type on one line, or one type's contract (`--json`) |

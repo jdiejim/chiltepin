@@ -380,6 +380,21 @@ export function edgeIndexFromPath(spec: ConnectSpec, path: string): number | nul
   return m !== null ? Number(m[1]) : null;
 }
 
+/**
+ * The field ⏎ / double-click lands on for a part of a connectable kind: a
+ * NODE opens on its display text (`label` / `name`), an EDGE on its text
+ * (`label`; `event` for a state transition). Null for any other part.
+ *
+ * A node needs this as much as an edge: the node schemas list `col` / `row`
+ * before the name, so a pinned node's editor would otherwise open on its
+ * column number.
+ */
+export function partTextField(spec: ConnectSpec, path: string): string | null {
+  if (edgeIndexFromPath(spec, path) !== null) return spec.edgeTextField;
+  if (nodeIndexFromPath(spec, path) !== null) return spec.labelField;
+  return null;
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)

@@ -80,6 +80,9 @@ export const useTour = create<TourStore>()((set, get) => {
         const exists = studio.docs.some((d) => d.slug === TOUR_DOC_SLUG);
         if (exists) await studio.openDoc(TOUR_DOC_SLUG);
         else await studio.newDoc(TOUR_DOC_SLUG, TOUR_DOC_SOURCE);
+        // Leaving a doc with unsaved edits can be refused (the save failed, or
+        // the author cancelled the review). No tour doc, no tour.
+        if (useStudio.getState().currentSlug !== TOUR_DOC_SLUG) return;
       }
       // newDoc lands in the cover sheet — the tour starts on the canvas.
       useStudio.getState().closeSheet();

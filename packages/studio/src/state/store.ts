@@ -13,7 +13,6 @@
 
 import { create } from 'zustand';
 import {
-  DOC_TEMPLATES,
   moveSegment,
   parseDocument,
   replaceBlockBody,
@@ -25,15 +24,22 @@ import {
   fetchMeta,
   saveDoc,
   type DocListItem,
-  type SaveConflict,
   type StudioMeta,
 } from '../api/client.js';
 import { importDoc } from '../api/client.js';
 import { readShareUrl } from '../lib/shareLink.js';
 import type { ServerEvent } from '../api/events.js';
-import { firstContentIndex } from '../lib/docTemplates.js';
+import { firstContentIndex, newDocSource } from '../lib/newDoc.js';
 import { derive } from './derive.js';
-import { canMoveSegment, decideFsEvent, versionChanged } from './sync.js';
+import {
+  canMoveSegment,
+  decideFsEvent,
+  followSegment,
+  isDeletedOnDisk,
+  movedIndex,
+  versionChanged,
+  type DocConflict,
+} from './sync.js';
 
 /** An edit operation: pure `(source, doc) → newSource`. May throw Range/TypeError. */
 type EditOp = (source: string, doc: Document) => string;
@@ -61,14 +67,6 @@ export interface PickerOpenState {
   readonly anchor: { readonly x: number; readonly y: number } | null;
 }
 
-/** Starter source for a brand-new doc. */
-export function newDocTemplate(slug: string): string {
-  const title = (slug.split('/').pop() ?? slug)
-    .replace(/[-_]+/g, ' ')
-    .replace(/^\w/, (c) => c.toUpperCase());
-  return `\`\`\`meta\ntitle: ${title}\nsubtitle: One-line description.\ntag: DRAFT\n\`\`\`\n`;
-}
-
 interface StudioState {
   meta: StudioMeta | null;
   docs: readonly DocListItem[];
@@ -91,6 +89,13 @@ interface StudioState {
    * flipping autosave back ON while dirty (the toggle only commits on Apply).
    */
   review: 'save' | 'enable-autosave' | null;
+  /**
+   * The doc a switch is waiting to open (or the name of one about to be
+   * created) while the review dialog is up: leaving a doc with unsaved edits
+   * and autosave OFF goes through the review first. Apply saves, then opens
+   * it; Cancel stays. `null` for a plain save. Read only while `review` is set.
+   */
+  reviewThen: string | null;
   /**
    * A pending destructive delete awaiting its anchored confirm popover.
    * `run` performs the deletion (an applyOp closure owned by the trigger
@@ -131,7 +136,12 @@ interface StudioState {
    * the state here so the block toolbar (in Canvas) can render the toggle.
    */
   penMode: { readonly seg: number; readonly on: boolean } | null;
-  conflict: SaveConflict | null;
+  /**
+   * What stands between the editor's text and the disk: the file changed
+   * under unsaved edits, or it is gone (deleted, moved, renamed). Autosave
+   * pauses until {@link resolveConflict}.
+   */
+  conflict: DocConflict | null;
   undoStack: readonly string[];
   redoStack: readonly string[];
   toasts: readonly Toast[];
@@ -139,6 +149,25 @@ interface StudioState {
   sheet: number | null;
   /** True once the sheet's draft diverged from the block's raw. */
   sheetDirty: boolean;
+  /**
+   * Bumped each time the sheet opens on a block. The sheet component keys on
+   * it instead of the segment index, so a draft survives its block moving
+   * (the index changes, the block does not) and never leaks into another.
+   */
+  sheetKey: number;
+  /**
+   * True while an in-place paragraph editor holds text that differs from its
+   * paragraph. Like a dirty sheet draft, it holds external changes back: the
+   * editor addresses its paragraph by index, and a refetch would move the
+   * document under it.
+   */
+  proseDirty: boolean;
+  /**
+   * True when an external change to the open doc was held back by an open
+   * draft (sheet or paragraph). Cancelling the draft fetches it; committing
+   * the draft leaves it to the save, which meets it in the conflict flow.
+   */
+  refetchOwed: boolean;
   /** True while the sheet edits a JUST-INSERTED block (keyboard-first mode). */
   sheetFresh: boolean;
   /**
@@ -165,18 +194,34 @@ interface StudioState {
 
   init: () => Promise<void>;
   refreshDocs: () => Promise<void>;
+  /**
+   * Opens `slug`. Unsaved edits in the doc being left are never dropped:
+   * with autosave ON they are saved first (the switch is refused, with a
+   * toast, when that save fails or conflicts); with autosave OFF the review
+   * dialog opens and the switch waits for Apply. Asking for the doc that is
+   * already open with unsaved edits fetches nothing — the editor's text is
+   * the newest there is.
+   */
   openDoc: (slug: string) => Promise<void>;
   /**
-   * Creates a doc via the PUT path. `source` overrides the blank starter
-   * (the template picker passes a DOC_TEMPLATES body); the new doc opens
-   * with its first content block selected and the Edit Sheet open.
+   * A doc the author picked (rail row, library card, check row): opens it
+   * and shows the canvas. Stays where it is when the switch was refused.
    */
-  newDoc: (slug: string, source?: string) => Promise<void>;
+  showDoc: (slug: string) => Promise<void>;
+  /**
+   * Creates a doc via the PUT path and opens it in the Edit Sheet: the cover
+   * of a blank doc, or the first content block when `source` carries one (an
+   * import). Resolves `true` when the doc was created; `false` when it was
+   * not (the name is taken, the write failed, or the open doc's unsaved
+   * edits could not be saved first) — a toast or the review dialog has said
+   * why, and the caller keeps its dialog open.
+   */
+  newDoc: (slug: string, source?: string) => Promise<boolean>;
   applyOp: (op: EditOp, select?: number | null) => boolean;
   /**
    * Moves segment `from` to gap `to`, guarded: the meta cover never moves and
    * nothing moves above it ({@link canMoveSegment}). Silently no-ops on a
-   * disallowed move.
+   * disallowed move. The moved block stays selected where it lands.
    */
   moveBlock: (from: number, to: number) => boolean;
   /** Refetches `/api/meta` and flags `updateAvailable` on a version change. */
@@ -224,6 +269,8 @@ interface StudioState {
   /** Closes without committing; `showSlashHint` keeps the "/ next" affordance. */
   closeSheet: (showSlashHint?: boolean) => void;
   setSheetDirty: (dirty: boolean) => void;
+  /** Published by the in-place paragraph editor while its draft differs. */
+  setProseDirty: (dirty: boolean) => void;
   dismissSlashHint: () => void;
   /**
    * Opens the insert picker. Transient edit chrome closes through its cancel
@@ -250,14 +297,50 @@ interface StudioState {
   commitSheet: (raw: string) => boolean;
   setDragging: (d: StudioState['dragging']) => void;
   handleServerEvent: (ev: ServerEvent) => void;
+  /**
+   * The event stream came back after a drop (server restart, sleep): any doc
+   * may have changed unseen, so treat it as one unattributed change.
+   */
+  resync: () => void;
   toast: (message: string, tone?: Toast['tone']) => void;
   dismissToast: (id: number) => void;
 }
 
+/** How one write ended. `idle`: nothing was written (no doc, or one already on the wire). */
+type SaveOutcome = 'saved' | 'conflict' | 'failed' | 'idle';
+
 let toastSeq = 0;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** The save on the wire, so a doc switch or a forced save can wait for it. */
+let saveInFlight: Promise<SaveOutcome> | null = null;
+/** Bumped by every open / create / close: the last one asked for wins. */
+let openTicket = 0;
+/** Settles the doc switch that is waiting on the review dialog. */
+let reviewWaiter: ((applied: boolean) => void) | null = null;
 
-export const useStudio = create<StudioState>()((set, get) => {
+/** A draft that addresses the document by index is open and has changes. */
+function draftOpen(s: Pick<StudioState, 'sheet' | 'sheetDirty' | 'proseDirty'>): boolean {
+  return (s.sheet !== null && s.sheetDirty) || s.proseDirty;
+}
+
+export const useStudio = create<StudioState>()((set, get, api) => {
+  const settleReview = (applied: boolean): void => {
+    const waiter = reviewWaiter;
+    reviewWaiter = null;
+    waiter?.(applied);
+  };
+
+  // Whatever closes the review dialog without applying it (Cancel, a mode
+  // switch, the picker) also ends the doc switch that was waiting on it.
+  api.subscribe((state, prev) => {
+    if (prev.review !== null && state.review === null) settleReview(false);
+  });
+
+  const cancelAutosave = (): void => {
+    if (autosaveTimer !== null) clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+  };
+
   const scheduleAutosave = (): void => {
     if (autosaveTimer !== null) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(() => {
@@ -265,6 +348,32 @@ export const useStudio = create<StudioState>()((set, get) => {
       const s = get();
       if (s.autosave && s.dirty && s.conflict === null && !s.saving) void s.save();
     }, AUTOSAVE_MS);
+  };
+
+  /**
+   * Keeps the open Edit Sheet on ITS block when the source changes to `next`.
+   * The sheet addresses its block by index, and any edit above it shifts
+   * that index: follow the block by content, and close the sheet when the
+   * block is gone — never let it slide onto whatever took its place.
+   *
+   * `inPlace` is for content that arrives from disk: a block rewritten where
+   * it stands is still the sheet's block (the sheet reloads it).
+   */
+  const sheetAfter = (s: StudioState, next: string, inPlace = false): Partial<StudioState> => {
+    if (s.sheet === null || s.currentSlug === null) return {};
+    const before = derive(s.source, s.currentSlug).doc.segments;
+    const after = parseDocument(next, s.currentSlug).segments;
+    let index = followSegment(before, after, s.sheet);
+    if (index === null && inPlace) {
+      const was = before[s.sheet];
+      const now = after[s.sheet];
+      if (was !== undefined && now !== undefined && was.kind !== 'markdown' && now.kind === was.kind) {
+        index = s.sheet;
+      }
+    }
+    if (index === s.sheet) return {};
+    if (index !== null) return { sheet: index };
+    return { sheet: null, sheetDirty: false, sheetFresh: false, sheetReveal: null };
   };
 
   const setSourceEdited = (next: string, select?: number | null): void => {
@@ -275,37 +384,184 @@ export const useStudio = create<StudioState>()((set, get) => {
       source: next,
       dirty: true,
       ...(select !== undefined ? { selection: select } : {}),
+      ...sheetAfter(s, next),
     });
     scheduleAutosave();
   };
 
   /** The actual write — `save()` routes here directly or via the review. */
-  const doSave = async (force = false): Promise<void> => {
+  const doSave = (force = false): Promise<SaveOutcome> => {
     const s = get();
-    if (s.currentSlug === null || s.saving) return;
+    if (s.currentSlug === null || s.saving) return Promise.resolve('idle');
     const slug = s.currentSlug;
     const snapshot = s.source;
     set({ saving: true });
-    try {
-      const result = await saveDoc(slug, snapshot, s.baseHash ?? undefined, force);
-      if (get().currentSlug !== slug) return; // user switched docs mid-flight
-      if (result.ok) {
-        set({
-          baseHash: result.hash,
-          savedSource: snapshot,
-          savedAt: Date.now(),
-          dirty: get().source !== snapshot,
-          conflict: null,
-        });
-        void get().refreshDocs();
-      } else {
-        set({ conflict: result.conflict });
+    const write = async (): Promise<SaveOutcome> => {
+      try {
+        const result = await saveDoc(slug, snapshot, s.baseHash ?? undefined, force);
+        if (get().currentSlug !== slug) return 'idle'; // user switched docs mid-flight
+        if (result.ok) {
+          set({
+            baseHash: result.hash,
+            savedSource: snapshot,
+            savedAt: Date.now(),
+            dirty: get().source !== snapshot,
+            conflict: null,
+          });
+          void get().refreshDocs();
+          // An edit made while this write was on the wire had its own timer
+          // fire into `saving` and be dropped: give it another.
+          if (get().dirty) scheduleAutosave();
+          return 'saved';
+        }
+        // A 409 with nothing to compare against: the file left the disk.
+        set({ conflict: 'missing' in result ? { deleted: true } : result.conflict });
+        return 'conflict';
+      } catch (err) {
+        get().toast(`Save failed: ${(err as Error).message}`, 'error');
+        return 'failed';
+      } finally {
+        set({ saving: false });
       }
-    } catch (err) {
-      get().toast(`Save failed: ${(err as Error).message}`, 'error');
-    } finally {
-      set({ saving: false });
+    };
+    const run = write();
+    saveInFlight = run;
+    void run.finally(() => {
+      if (saveInFlight === run) saveInFlight = null;
+    });
+    return run;
+  };
+
+  /** Says why the open doc cannot be left while its conflict is unresolved. */
+  const toastConflictBlocks = (slug: string, conflict: DocConflict): void => {
+    get().toast(
+      isDeletedOnDisk(conflict)
+        ? `${slug} is gone from disk. Recreate it or close it in the banner first.`
+        : `${slug} changed on disk. Pick a version in the banner first.`,
+      'error',
+    );
+  };
+
+  /**
+   * Makes the open doc safe to leave for `then`. Resolves `true` when no
+   * unsaved edit is left behind, `false` when the caller must stay — the
+   * review dialog, the conflict banner, or a toast has said why.
+   */
+  const leaveOpenDoc = async (then: string): Promise<boolean> => {
+    if (saveInFlight !== null) await saveInFlight; // a write already on the wire
+    const s = get();
+    if (s.currentSlug === null || !s.dirty) return true;
+    const slug = s.currentSlug;
+    if (s.conflict !== null) {
+      toastConflictBlocks(slug, s.conflict);
+      return false;
     }
+    if (!s.autosave) {
+      // Review-before-write holds for a doc switch too: show what would be
+      // written, and let Apply (save, then go) or Cancel (stay) decide.
+      settleReview(false);
+      return new Promise<boolean>((resolve) => {
+        reviewWaiter = resolve;
+        set({ review: 'save', reviewThen: then });
+      });
+    }
+    cancelAutosave();
+    let outcome = await doSave();
+    if (outcome === 'saved' && get().dirty) outcome = await doSave(); // an edit landed mid-save
+    const after = get();
+    if (outcome === 'conflict' && after.conflict !== null) toastConflictBlocks(slug, after.conflict);
+    // A failed write has toasted "Save failed: …" already.
+    return outcome === 'saved' && !after.dirty;
+  };
+
+  /** Lets go of the open doc: back to the library with nothing open. */
+  const closeDoc = (): void => {
+    cancelAutosave();
+    openTicket += 1;
+    set({
+      currentSlug: null,
+      refetchOwed: false,
+      source: '',
+      savedSource: '',
+      baseHash: null,
+      dirty: false,
+      savedAt: null,
+      mode: 'home',
+      selection: null,
+      partSel: null,
+      sheet: null,
+      sheetDirty: false,
+      sheetFresh: false,
+      sheetReveal: null,
+      slashHintAt: null,
+      conflict: null,
+      review: null,
+      pendingDelete: null,
+      pendingImport: null,
+      undoStack: [],
+      redoStack: [],
+    });
+    void get().refreshDocs();
+  };
+
+  /** Tells the author a change on disk never made it to the canvas. */
+  const toastReloadFailed = (slug: string, err: unknown): void => {
+    if (get().currentSlug !== slug) return;
+    const why = err instanceof Error ? err.message : String(err);
+    get().toast(`${slug} changed on disk but could not be reloaded: ${why}`, 'error');
+  };
+
+  /**
+   * Repaints the open doc from disk — unless local edits, an open draft, or
+   * another doc got there first.
+   */
+  const refetchOpenDoc = (slug: string): void => {
+    void fetchDoc(slug)
+      .then((payload) => {
+        const cur = get();
+        if (cur.currentSlug !== slug) return;
+        if (cur.dirty) return; // an edit landed while fetching — don't clobber
+        if (draftOpen(cur)) {
+          set({ refetchOwed: true }); // a draft opened while fetching — hold it back
+          return;
+        }
+        // The file answers again: a "gone from disk" banner no longer holds.
+        const back = isDeletedOnDisk(cur.conflict) ? { conflict: null } : {};
+        if (payload.hash === cur.baseHash) {
+          if (isDeletedOnDisk(cur.conflict)) set({ conflict: null });
+          return;
+        }
+        const keep = cur.selection;
+        const segCount = parseDocument(payload.source, slug).segments.length;
+        set({
+          ...back,
+          source: payload.source,
+          savedSource: payload.source,
+          baseHash: payload.hash,
+          dirty: false,
+          selection: keep !== null && keep < segCount ? keep : null,
+          // The undo snapshots predate what is on disk now. Undoing into one
+          // would write the external change away with a fresh base hash and
+          // no conflict — history restarts from the disk's version.
+          undoStack: [],
+          redoStack: [],
+          ...sheetAfter(cur, payload.source, true),
+        });
+      })
+      .catch((err: unknown) => toastReloadFailed(slug, err));
+  };
+
+  /**
+   * A draft just closed. If it held an external change back, fetch that
+   * change now — unless the draft was committed: the doc is dirty on a stale
+   * base then, and its save meets the change in the conflict flow.
+   */
+  const releaseDraft = (): void => {
+    const s = get();
+    if (!s.refetchOwed || draftOpen(s)) return;
+    set({ refetchOwed: false });
+    if (s.dirty || s.currentSlug === null) return;
+    refetchOpenDoc(s.currentSlug);
   };
 
   return {
@@ -320,6 +576,7 @@ export const useStudio = create<StudioState>()((set, get) => {
     savedAt: null,
     autosave: true,
     review: null,
+    reviewThen: null,
     pendingDelete: null,
     pendingImport: null,
     mode: 'home',
@@ -332,6 +589,9 @@ export const useStudio = create<StudioState>()((set, get) => {
     toasts: [],
     sheet: null,
     sheetDirty: false,
+    sheetKey: 0,
+    proseDirty: false,
+    refetchOwed: false,
     sheetFresh: false,
     sheetReveal: null,
     slashHintAt: null,
@@ -360,27 +620,6 @@ export const useStudio = create<StudioState>()((set, get) => {
             // is an empty deck.
             sharedMode = link.present ? 'present' : 'edit';
           }
-          /**
-           * `?template=adr` opens straight into that template, already filled
-           * in — the templates gallery links here, so a reader lands in a
-           * finished document with no picker in between. A share link wins if
-           * both are present: it carries a real document, and a template is
-           * only ever a starting point.
-           */
-          const wanted =
-            shared === null
-              ? new URLSearchParams(window.location.search).get('template')
-              : null;
-          if (wanted !== null && wanted !== '') {
-            const source = DOC_TEMPLATES[wanted];
-            if (source === undefined) {
-              get().toast(`There is no “${wanted}” template.`, 'error');
-            } else {
-              shared = await importDoc(source, wanted);
-              window.history.replaceState(null, '', window.location.pathname);
-              sharedMode = 'edit';
-            }
-          }
         } catch (err) {
           get().toast(`That link could not be opened: ${(err as Error).message}`, 'error');
         }
@@ -406,10 +645,19 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
 
     openDoc: async (slug) => {
+      const s = get();
+      // Already open, with unsaved edits: the editor's text is the newest
+      // there is. Fetching would replace it with the disk's older copy.
+      if (slug === s.currentSlug && s.dirty) return;
+      const ticket = ++openTicket;
+      if (!(await leaveOpenDoc(slug))) return;
+      if (ticket !== openTicket) return; // another open was asked for meanwhile
       try {
         const payload = await fetchDoc(slug);
+        if (ticket !== openTicket) return; // …or its answer came in first
         set({
           currentSlug: slug,
+          refetchOwed: false,
           source: payload.source,
           savedSource: payload.source,
           baseHash: payload.hash,
@@ -430,20 +678,34 @@ export const useStudio = create<StudioState>()((set, get) => {
       }
     },
 
-    newDoc: async (slug, templateSource) => {
+    showDoc: async (slug) => {
+      await get().openDoc(slug);
+      const s = get();
+      if (s.currentSlug === slug && s.mode !== 'edit') s.setMode('edit');
+    },
+
+    newDoc: async (slug, givenSource) => {
+      // Creating a doc leaves the open one: its unsaved edits go first.
+      if (!(await leaveOpenDoc(slug))) return false;
       try {
-        const source = templateSource ?? newDocTemplate(slug);
+        const source = givenSource ?? newDocSource(slug);
         const result = await saveDoc(slug, source); // no baseHash → create
         if (!result.ok) {
           get().toast(`A doc named "${slug}" already exists.`, 'error');
-          return;
+          return false;
         }
         await get().refreshDocs();
+        openTicket += 1; // an open still on the wire must not land over this doc
         set({
           currentSlug: slug,
+          refetchOwed: false,
           source,
           savedSource: source,
           baseHash: result.hash,
+          // A created doc opens on the canvas. From the library ("All
+          // documents") the cover editor used to open over the card grid,
+          // and "Done" left the author back in the library.
+          mode: 'edit',
           dirty: false,
           selection: null,
           partSel: null,
@@ -459,11 +721,13 @@ export const useStudio = create<StudioState>()((set, get) => {
         });
         // Fast path: land straight in "fill it out" mode — the cover editor
         // for a blank doc (Title focused; ⌘⏎ drops back on the canvas ready
-        // for `/`), or the FIRST content block for a template so Tab/Enter
-        // walks the author through every section.
+        // for `/`), or the FIRST content block of an imported doc so
+        // Tab/Enter walks the author through every section.
         get().openSheet(firstContentIndex(source, slug), true);
+        return true;
       } catch (err) {
         get().toast(`Could not create ${slug}: ${(err as Error).message}`, 'error');
+        return false;
       }
     },
 
@@ -486,7 +750,18 @@ export const useStudio = create<StudioState>()((set, get) => {
       if (s.currentSlug === null) return false;
       const { doc } = derive(s.source, s.currentSlug);
       if (!canMoveSegment(doc.segments.map((seg) => seg.kind), from, to)) return false;
-      return s.applyOp((src, d) => moveSegment(src, d, from, to), to <= from ? to : to - 1);
+      let next: string;
+      let landed: number;
+      try {
+        next = moveSegment(s.source, doc, from, to);
+        // Where it landed is read off the moved document: prose runs merge
+        // around a moved block, so `to` / `to - 1` can point one slot away.
+        landed = movedIndex(doc.segments, parseDocument(next, s.currentSlug).segments, from, to);
+      } catch (err) {
+        s.toast(`Edit failed: ${(err as Error).message}`, 'error');
+        return false;
+      }
+      return s.applyOp(() => next, landed);
     },
 
     checkVersion: async () => {
@@ -514,6 +789,7 @@ export const useStudio = create<StudioState>()((set, get) => {
         ...(s.pendingImport !== null ? { pendingImport: null } : {}),
         ...(mode !== 'edit' ? { partSel: null } : {}),
       });
+      releaseDraft();
     },
 
     select: (i) =>
@@ -530,13 +806,17 @@ export const useStudio = create<StudioState>()((set, get) => {
     setPenMode: (pen) => set({ penMode: pen }),
 
     save: async (force = false) => {
+      // A forced save is the author's answer to a conflict ("keep mine",
+      // "recreate file"): it waits for a write already on the wire instead of
+      // being dropped behind it.
+      if (force && saveInFlight !== null) await saveInFlight;
       const s = get();
       if (s.currentSlug === null || s.saving) return;
       // Review-before-write: with autosave OFF, a dirty save shows what would
       // change instead of writing. Forced saves (conflict "keep mine") and
       // clean saves keep today's instant path.
       if (!force && !s.autosave && s.dirty) {
-        set({ review: 'save' });
+        set({ review: 'save', reviewThen: null });
         return;
       }
       await doSave(force);
@@ -545,10 +825,21 @@ export const useStudio = create<StudioState>()((set, get) => {
     applyReview: async () => {
       const intent = get().review;
       if (intent === null) return;
+      // Taken before the dialog closes: closing it without this would read as
+      // a Cancel to the doc switch that is waiting.
+      const waiter = reviewWaiter;
+      reviewWaiter = null;
+      const slug = get().currentSlug;
       set({ review: null });
-      await doSave();
+      const outcome = await doSave();
       // The autosave toggle only commits once its pending write is applied.
       if (intent === 'enable-autosave') set({ autosave: true });
+      if (waiter === null) return;
+      const after = get();
+      if (outcome === 'conflict' && slug !== null && after.conflict !== null) {
+        toastConflictBlocks(slug, after.conflict);
+      }
+      waiter(outcome === 'saved' && !after.dirty);
     },
 
     cancelReview: () => set({ review: null }),
@@ -583,9 +874,11 @@ export const useStudio = create<StudioState>()((set, get) => {
         undoStack: s.undoStack.slice(0, -1),
         redoStack: [...s.redoStack, s.source],
         source: prev,
-        dirty: true,
+        // Back at the saved text there is nothing to write.
+        dirty: prev !== s.savedSource,
         selection: null,
         partSel: null,
+        ...sheetAfter(s, prev),
       });
       scheduleAutosave();
     },
@@ -598,32 +891,42 @@ export const useStudio = create<StudioState>()((set, get) => {
         redoStack: s.redoStack.slice(0, -1),
         undoStack: [...s.undoStack.slice(-(UNDO_CAP - 1)), s.source],
         source: next,
-        dirty: true,
+        dirty: next !== s.savedSource,
         selection: null,
         partSel: null,
+        ...sheetAfter(s, next),
       });
       scheduleAutosave();
     },
 
     resolveConflict: (choice) => {
       const s = get();
-      if (s.conflict === null) return;
-      if (choice === 'theirs') {
-        set({
-          undoStack: [...s.undoStack.slice(-(UNDO_CAP - 1)), s.source],
-          redoStack: [],
-          source: s.conflict.currentSource,
-          savedSource: s.conflict.currentSource,
-          baseHash: s.conflict.currentHash,
-          dirty: false,
-          conflict: null,
-          selection: null,
-          partSel: null,
-        });
-      } else {
+      const conflict = s.conflict;
+      if (conflict === null) return;
+      if (choice === 'mine') {
+        // The editor's text wins: over the disk's version, or back onto a
+        // disk that no longer has the file (a forced save recreates it).
         set({ conflict: null });
         void get().save(true);
+        return;
       }
+      if (isDeletedOnDisk(conflict)) {
+        // The disk wins, and the disk has no such file: nothing to reload.
+        closeDoc();
+        return;
+      }
+      set({
+        undoStack: [...s.undoStack.slice(-(UNDO_CAP - 1)), s.source],
+        redoStack: [],
+        source: conflict.currentSource,
+        savedSource: conflict.currentSource,
+        baseHash: conflict.currentHash,
+        dirty: false,
+        conflict: null,
+        selection: null,
+        partSel: null,
+        ...sheetAfter(s, conflict.currentSource, true),
+      });
     },
 
     setAutosave: (on) => {
@@ -631,7 +934,7 @@ export const useStudio = create<StudioState>()((set, get) => {
       // silently) write the pending edits — route that through the review
       // too. The toggle itself only commits when the user applies.
       if (on && get().dirty && get().conflict === null) {
-        set({ review: 'enable-autosave' });
+        set({ review: 'enable-autosave', reviewThen: null });
         return;
       }
       set({ autosave: on });
@@ -639,16 +942,22 @@ export const useStudio = create<StudioState>()((set, get) => {
     },
     setDragging: (d) => set({ dragging: d }),
 
-    openSheet: (index, fresh = false, revealField) =>
+    openSheet: (index, fresh = false, revealField) => {
+      const s = get();
       set({
         sheet: index,
         sheetDirty: false,
+        // A different block (or a fresh open) is a new sheet; asking again
+        // for the block already open keeps the sheet — and its draft.
+        sheetKey: index === s.sheet ? s.sheetKey : s.sheetKey + 1,
         sheetFresh: fresh,
         sheetReveal: revealField ?? null,
         selection: index,
         partSel: null,
         slashHintAt: null,
-      }),
+      });
+      releaseDraft();
+    },
     closeSheet: (showSlashHint = false) => {
       const index = get().sheet;
       set({
@@ -658,8 +967,16 @@ export const useStudio = create<StudioState>()((set, get) => {
         sheetReveal: null,
         slashHintAt: showSlashHint && index !== null ? index : null,
       });
+      releaseDraft();
     },
-    setSheetDirty: (dirty) => set({ sheetDirty: dirty }),
+    setSheetDirty: (dirty) => {
+      set({ sheetDirty: dirty });
+      if (!dirty) releaseDraft();
+    },
+    setProseDirty: (dirty) => {
+      if (get().proseDirty !== dirty) set({ proseDirty: dirty });
+      if (!dirty) releaseDraft();
+    },
     dismissSlashHint: () => set({ slashHintAt: null }),
 
     openPicker: (opts = {}) => {
@@ -677,6 +994,7 @@ export const useStudio = create<StudioState>()((set, get) => {
         ...(s.pendingDelete !== null ? { pendingDelete: null } : {}),
         ...(s.pendingImport !== null ? { pendingImport: null } : {}),
       });
+      releaseDraft();
     },
     closePicker: () => set({ picker: null }),
     expandPicker: () => {
@@ -698,7 +1016,10 @@ export const useStudio = create<StudioState>()((set, get) => {
       }, index);
       // Done lands back on the canvas with the block selected and the
       // "press / for the next block" affordance armed.
-      if (ok) set({ sheet: null, sheetDirty: false, sheetFresh: false, slashHintAt: index });
+      if (ok) {
+        set({ sheet: null, sheetDirty: false, sheetFresh: false, slashHintAt: index });
+        releaseDraft();
+      }
       return ok;
     },
 
@@ -706,13 +1027,17 @@ export const useStudio = create<StudioState>()((set, get) => {
       if (ev.type === 'meta') {
         // A config change on disk: refetch meta (version, docs dir) and flag
         // a stale tab if the server moved on.
-        void fetchMeta().then((meta) => {
-          const s = get();
-          set({
-            meta,
-            ...(versionChanged(s.initialVersion, meta.version) ? { updateAvailable: true } : {}),
+        void fetchMeta()
+          .then((meta) => {
+            const s = get();
+            set({
+              meta,
+              ...(versionChanged(s.initialVersion, meta.version) ? { updateAvailable: true } : {}),
+            });
+          })
+          .catch(() => {
+            /* server unreachable — the next meta event or reconnect retries */
           });
-        });
         return;
       }
       const s = get();
@@ -728,35 +1053,30 @@ export const useStudio = create<StudioState>()((set, get) => {
       const slug = s.currentSlug;
       if (slug === null) return;
       if (decision === 'silent-refetch' || decision === 'refetch-all') {
-        // A dirty Edit-Sheet draft holds the document hostage: keep our (now
-        // stale) base and let Done's save 409 into the conflict flow instead
-        // of clobbering the canvas mid-edit.
-        if (s.sheet !== null && s.sheetDirty) return;
-        void fetchDoc(slug).then((payload) => {
-          const cur = get();
-          if (cur.currentSlug !== slug) return;
-          if (cur.dirty) return; // an edit landed while fetching — don't clobber
-          if (payload.hash === cur.baseHash) return;
-          const keep = cur.selection;
-          const segCount = parseDocument(payload.source, slug).segments.length;
-          set({
-            source: payload.source,
-            savedSource: payload.source,
-            baseHash: payload.hash,
-            dirty: false,
-            selection: keep !== null && keep < segCount ? keep : null,
-          });
-        });
+        // A dirty draft — in the Edit Sheet or in a paragraph — holds the
+        // document hostage: both address it by index, and a refetch would
+        // move it under them. Keep our (now stale) base. A committed draft's
+        // save 409s into the conflict flow; a cancelled one releases the
+        // refetch (`releaseDraft`).
+        if (draftOpen(s)) {
+          set({ refetchOwed: true });
+          return;
+        }
+        refetchOpenDoc(slug);
         return;
       }
       // conflict — fetch the winning content so the banner can offer it.
-      void fetchDoc(slug).then((payload) => {
-        const cur = get();
-        if (cur.currentSlug !== slug) return;
-        if (payload.hash === cur.baseHash) return; // raced our own save echo
-        set({ conflict: { currentHash: payload.hash, currentSource: payload.source } });
-      });
+      void fetchDoc(slug)
+        .then((payload) => {
+          const cur = get();
+          if (cur.currentSlug !== slug) return;
+          if (payload.hash === cur.baseHash) return; // raced our own save echo
+          set({ conflict: { currentHash: payload.hash, currentSource: payload.source } });
+        })
+        .catch((err: unknown) => toastReloadFailed(slug, err));
     },
+
+    resync: () => get().handleServerEvent({ type: 'fs' }),
 
     toast: (message, tone = 'info') => {
       const id = ++toastSeq;

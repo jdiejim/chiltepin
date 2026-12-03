@@ -343,6 +343,39 @@ function isUniqueSet(e: SchemaEntity, cols: readonly string[]): boolean {
   return e.indexes.some((ix) => ix.unique === true && [...ix.columns].sort().join('\u0000') === set);
 }
 
+/*
+ * ── Late names ──────────────────────────────────────────────────────────
+ *
+ * A relation and a column `ref` NAME an entity, and the name an entity goes
+ * by (`users` or `auth.users`) is known only when every table is declared:
+ * a second `users` in another schema, three statements later, turns the bare
+ * name into two qualified ones. So a relation and a `ref` also remember the
+ * entity itself, and `toErdData` writes the names from those once
+ * `finalizeModel` has run. The strings stored at parse time are the best
+ * guess so far and are never trusted for the output.
+ */
+
+/** The two entities a relation joins. */
+const RELATION_ENDS = new WeakMap<SchemaRelation, { readonly from: SchemaEntity; readonly to: SchemaEntity }>();
+/** The entity and column a column's `ref` points at. */
+const COLUMN_TARGET = new WeakMap<SchemaColumn, { readonly to: SchemaEntity; readonly column: string }>();
+
+/**
+ * Adds a relation between two entities. Use this, not `model.relations.push`,
+ * so the relation's names follow its entities (see "Late names").
+ */
+export function addRelation(
+  model: SchemaModel,
+  from: SchemaEntity,
+  to: SchemaEntity,
+  rest: Omit<SchemaRelation, 'from' | 'to'>,
+): SchemaRelation {
+  const relation: SchemaRelation = { from: qualifiedName(from), to: qualifiedName(to), ...rest };
+  RELATION_ENDS.set(relation, { from, to });
+  model.relations.push(relation);
+  return relation;
+}
+
 /**
  * Records a foreign key: marks the referencing columns `fk` with their
  * `ref` target, and adds the relation child → parent. The cardinality is
@@ -362,13 +395,14 @@ export function addForeignKey(
     const c = touchColumn(from, name);
     c.fk = true;
     const tc = toCols[i] ?? toCols[0];
-    if (tc !== undefined) c.ref = `${target}.${tc}`;
+    if (tc !== undefined) {
+      c.ref = `${target}.${tc}`;
+      COLUMN_TARGET.set(c, { to, column: tc });
+    }
   });
   const fromCol = fromCols[0];
   const toCol = toCols[0];
-  model.relations.push({
-    from: qualifiedName(from),
-    to: target,
+  addRelation(model, from, to, {
     card: isUniqueSet(from, fromCols) ? '1:1' : 'N:1',
     ...(extra.identifying !== undefined ? { identifying: extra.identifying } : {}),
     ...(extra.label !== undefined ? { label: extra.label } : {}),
@@ -396,6 +430,18 @@ function compact<T extends object>(o: T): Record<string, unknown> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }
 
+/** A column's `ref`, named from the entity it points at when that is known. */
+function columnRef(c: SchemaColumn): string | undefined {
+  const target = COLUMN_TARGET.get(c);
+  return target !== undefined ? `${qualifiedName(target.to)}.${target.column}` : c.ref;
+}
+
+/** A relation with its ends named from their entities when those are known. */
+function namedRelation(r: SchemaRelation): SchemaRelation {
+  const ends = RELATION_ENDS.get(r);
+  return ends !== undefined ? { ...r, from: qualifiedName(ends.from), to: qualifiedName(ends.to) } : r;
+}
+
 /** The `erd` block data for a model — exactly the shape `erdSchema` accepts. */
 export function toErdData(model: SchemaModel): Record<string, unknown> {
   finalizeModel(model);
@@ -418,7 +464,7 @@ export function toErdData(model: SchemaModel): Record<string, unknown> {
                 default: c.default,
                 index: c.index,
                 enum: c.enum,
-                ref: c.ref,
+                ref: columnRef(c),
                 note: c.note,
               }),
             )
@@ -429,7 +475,7 @@ export function toErdData(model: SchemaModel): Record<string, unknown> {
           : undefined,
     }),
   );
-  const relations = model.relations.map((r) => compact(r));
+  const relations = model.relations.map((r) => compact(namedRelation(r)));
   return {
     ...(entities.length > 0 ? { entities } : {}),
     ...(relations.length > 0 ? { relations } : {}),

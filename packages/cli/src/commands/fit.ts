@@ -69,6 +69,8 @@ export function fitHint(type: string): string {
     case 'timeline':
     case 'roadmap':
       return 'Split the plan into two periods, or shorten the item labels.';
+    case 'exhibit':
+      return 'Give the panel that holds the drawing more of the grid (`w`, or a larger weight in `cols`), or move the drawing to a slide of its own.';
     default:
       return 'Split it into two blocks, or shorten its labels.';
   }

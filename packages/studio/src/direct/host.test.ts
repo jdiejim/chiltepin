@@ -5,9 +5,16 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { deleteYamlPath, parseDocument, setYamlPath } from 'chiltepin-core';
+import { parseDocument } from 'chiltepin-core';
 import { useStudio } from '../state/store.js';
-import { canvasHost, deletePathInSegment, setPathInSegment, setPathsInSegment } from './host.js';
+import {
+  canvasHost,
+  deletePathInBody,
+  deletePathInSegment,
+  setPathInBody,
+  setPathInSegment,
+  setPathsInSegment,
+} from './host.js';
 
 const DOC =
   '```meta\ntitle: T\n```\n\nProse.\n\n' +
@@ -176,10 +183,10 @@ describe('sheet host routing (draft-only)', () => {
     const sheetHost = {
       kind: 'timeline' as const,
       commitPath: (path: ReadonlyArray<string | number>, value: unknown) => {
-        draft = setYamlPath(draft, path, value);
+        draft = setPathInBody(draft, 'timeline', path, value);
       },
       deletePath: (path: ReadonlyArray<string | number>) => {
-        draft = deleteYamlPath(draft, path);
+        draft = deletePathInBody(draft, 'timeline', path);
       },
       openFull: () => undefined,
     };

@@ -83,7 +83,7 @@ describe('alias (synonym) search', () => {
     expect(ALIAS_ITEMS.length).toBe(Object.keys(BLOCK_ALIASES).length);
     const waterfall = ALIAS_ITEMS.find((i) => i.alias === 'waterfall');
     expect(waterfall?.type).toBe('chart');
-    expect(waterfall?.label).toBe('Data chart — matches waterfall (kind: waterfall)');
+    expect(waterfall?.label).toBe('Data chart — matches waterfall (kind: waterfall, unit: ms)');
   });
 
   it('typing an old spelling surfaces its canonical block first', () => {

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { describeBlockSchema, type FieldNode } from 'chiltepin-core';
 import { KNOWN_LOGIC_KINDS, KNOWN_NODE_KINDS } from 'chiltepin-render';
 import {
+  colorCommitValue,
   microVisibleFields,
   ownerArrayName,
   partitionFields,
@@ -361,5 +362,26 @@ describe('microVisibleFields', () => {
     expect(ensured.visible.map((f) => f.name)).toContain('note');
     // Unknown/non-scalar ensure names are ignored.
     expect(microVisibleFields(message.fields, value, 4, 'nope').visible.length).toBe(4);
+  });
+});
+
+describe('colorCommitValue — what a color field accepts', () => {
+  it('lower-cases a hex and keeps a hue name or CSS color as typed', () => {
+    expect(colorCommitValue('#0E54A1')).toEqual({ ok: true, value: '#0e54a1' });
+    expect(colorCommitValue('#abc')).toEqual({ ok: true, value: '#abc' });
+    // The hue names a group's `color` documents — they are not hex values.
+    for (const hue of ['blue', 'green', 'amber', 'violet', 'teal', 'rose']) {
+      expect(colorCommitValue(hue)).toEqual({ ok: true, value: hue });
+    }
+    expect(colorCommitValue(' teal ')).toEqual({ ok: true, value: 'teal' });
+    expect(colorCommitValue('rgb(10, 20, 30)')).toEqual({ ok: true, value: 'rgb(10, 20, 30)' });
+  });
+
+  it('an empty value unsets; an unsafe one is refused', () => {
+    expect(colorCommitValue('')).toEqual({ ok: true, value: '' });
+    expect(colorCommitValue('   ')).toEqual({ ok: true, value: '' });
+    expect(colorCommitValue('#12')).toEqual({ ok: false });
+    expect(colorCommitValue('url(x)')).toEqual({ ok: false });
+    expect(colorCommitValue('red; fill: blue')).toEqual({ ok: false });
   });
 });

@@ -280,6 +280,7 @@ export const SECTION_LABEL: Record<BlockType, string> = {
   modelcard: 'Model card',
   chevrons: 'Process',
   roadmap: 'Roadmap',
+  exhibit: 'Exhibit',
 };
 
 /**

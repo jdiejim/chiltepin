@@ -19,6 +19,7 @@
  * lives in `useDrag.ts` / `DirectLayer.tsx`.
  */
 
+import { alignedCellFor } from './columnOps.js';
 import { dragTargetFor } from './drag.js';
 import { joinBlockPath, parseBlockPath } from './paths.js';
 
@@ -32,6 +33,13 @@ type PartClass =
   | { readonly kind: 'grid-group'; readonly index: number }
   /** Table cell: arrows NAVIGATE the cell cursor (spreadsheet model). */
   | { readonly kind: 'table-cell'; readonly row: number; readonly col: number }
+  /**
+   * Any other cell of a column-aligned row (a table `foot` total, a matrix /
+   * statustable / journey cell, a heatmap value, a journey emotion point):
+   * arrows navigate, nothing deletes or reorders it — the row must keep one
+   * cell per column.
+   */
+  | { readonly kind: 'cell'; readonly listPath: string; readonly index: number }
   /** Table header cell: ←→ run the compound columns+rows reorder. */
   | { readonly kind: 'table-col'; readonly index: number }
   /** Kanban card: ↑↓ reorder within the column, ←→ hop columns. */
@@ -46,8 +54,9 @@ type PartClass =
   | { readonly kind: 'inert' };
 
 /**
- * Classifies a selected `data-bp` path. Table CELLS come first (they navigate
- * — moving a single cell makes no sense); then the block-specific v8 drag
+ * Classifies a selected `data-bp` path. CELLS of column-aligned rows come
+ * first (they navigate — moving or deleting a single cell shifts the rest of
+ * its row under the wrong headers); then the block-specific v8 drag
  * mapping (actors, rows-via-cells → row, header → column, kanban, grid
  * nodes); then the GENERIC rule: the nearest enclosing array item — the path
  * itself (`terms.2`) or a scalar leaf inside one (`terms.2.term`) — is a
@@ -62,6 +71,8 @@ export function classifyPart(blockKind: string, path: string): PartClass {
       return { kind: 'table-cell', row: Number(cell[1]), col: Number(cell[2]) };
     }
   }
+  const aligned = alignedCellFor(blockKind, path);
+  if (aligned !== null) return { kind: 'cell', listPath: aligned.listPath, index: aligned.index };
   const t = dragTargetFor(blockKind, path);
   if (t !== null) {
     if (t.mode === 'grid-node') return { kind: 'grid', listPath: t.listPath, index: t.index };
@@ -101,8 +112,8 @@ export function classifyPart(blockKind: string, path: string): PartClass {
 /**
  * The array-item path ⌫ removes for a selected part: the part itself when it
  * IS an item, else the enclosing item its classification points at (deleting
- * a glossary row from its term, a timeline entry from its label). Table
- * cells and no-array scalars delete nothing.
+ * a glossary row from its term, a timeline entry from its label). A cell of
+ * a column-aligned row and a no-array scalar delete nothing.
  */
 export function deletablePathFor(blockKind: string, path: string): string | null {
   const cls = classifyPart(blockKind, path);
@@ -118,7 +129,7 @@ export function deletablePathFor(blockKind: string, path: string): string | null
     case 'table-col':
       return `columns.${cls.index}`;
     default:
-      // Table cells (deleting one would shift the row) and no-array scalars.
+      // Aligned cells (deleting one would shift the row) and no-array scalars.
       return null;
   }
 }
@@ -189,6 +200,46 @@ export function planCellNav(args: {
   return { row, col: Math.min(args.col, width - 1) };
 }
 
+/**
+ * Plans a cell-cursor move for a cell of ANY column-aligned row (the `cell`
+ * class): ←→ stay within the cell's own list; ↑↓ step to the same list of the
+ * neighbouring row — the LAST index in the list path (`rows.2.cells` →
+ * `rows.3.cells`) — clamping the column to that row's width. A list with no
+ * row index (`foot`, `emotion`) only moves sideways. Null at the edges.
+ *
+ * @param args.lengthOf - Cell count of the list at a dot-joined path, or null
+ *   when there is no such list.
+ * @returns The `data-bp` path of the cell to select next.
+ */
+export function planAlignedCellNav(args: {
+  readonly listPath: string;
+  readonly index: number;
+  readonly key: ArrowKey;
+  readonly lengthOf: (listPath: string) => number | null;
+}): string | null {
+  const dir = arrowDir(args.key);
+  if (isHorizontal(args.key)) {
+    const width = args.lengthOf(args.listPath);
+    const next = args.index + dir;
+    return width === null || next < 0 || next >= width ? null : `${args.listPath}.${next}`;
+  }
+  const segs = parseBlockPath(args.listPath);
+  let k = -1;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (typeof segs[i] === 'number') {
+      k = i;
+      break;
+    }
+  }
+  if (k < 0) return null;
+  const row = (segs[k] as number) + dir;
+  if (row < 0) return null;
+  const sibling = joinBlockPath([...segs.slice(0, k), row, ...segs.slice(k + 1)]);
+  const width = args.lengthOf(sibling);
+  if (width === null || width <= 0) return null;
+  return `${sibling}.${Math.min(args.index, width - 1)}`;
+}
+
 /* ─── selection remap after a move ────────────────────────────────────────── */
 
 /**
@@ -222,7 +273,47 @@ export function kanbanPathAfterMove(args: {
   return `columns.${args.toCol}.cards.${idx}`;
 }
 
+/**
+ * Where the selection goes after the array item at `victim` is deleted:
+ *
+ * - the victim itself, or a part inside it → null (nothing left to select);
+ * - a LATER item of the same list (or a part inside one) → the same item at
+ *   its new index, one lower — without this the outline jumps to its neighbour;
+ * - anything else → unchanged.
+ *
+ * `compound` marks a delete that rewrote other lists too (a node and its
+ * edges, a column and the cell of every row): indices shifted in lists this
+ * rule cannot see, so the selection clears.
+ */
+export function pathAfterDelete(selected: string, victim: string, compound = false): string | null {
+  if (compound || selected === victim || selected.startsWith(`${victim}.`)) return null;
+  const v = parseBlockPath(victim);
+  const vi = v[v.length - 1];
+  const list = v.slice(0, -1);
+  const sel = parseBlockPath(selected);
+  if (typeof vi !== 'number' || sel.length <= list.length) return selected;
+  if (list.some((seg, i) => sel[i] !== seg)) return selected;
+  const si = sel[list.length];
+  if (typeof si !== 'number' || si < vi) return selected;
+  return joinBlockPath([...list, si - 1, ...sel.slice(list.length + 1)]);
+}
+
 /* ─── keyboard routing precedence ─────────────────────────────────────────── */
+
+/**
+ * Whether a keydown is the ⌥ + arrow NUDGE of the selected / edited / hovered
+ * part. While a text field has the focus the chord belongs to the field —
+ * macOS moves the caret one word with ⌥←/⌥→ and to the paragraph ends with
+ * ⌥↑/⌥↓ — so it must reach the field and never move a part under it.
+ */
+export function nudgeKeyApplies(
+  e: { readonly key: string; readonly altKey: boolean; readonly metaKey: boolean; readonly ctrlKey: boolean },
+  editableTarget: boolean,
+): boolean {
+  const arrow =
+    e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown';
+  return arrow && e.altKey && !e.metaKey && !e.ctrlKey && !editableTarget;
+}
 
 /** Which surface owns the keyboard right now. */
 type KeySurface = 'sheet' | 'part' | 'block' | 'canvas';

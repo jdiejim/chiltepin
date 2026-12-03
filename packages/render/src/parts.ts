@@ -36,6 +36,7 @@ import {
   type DocumentOutline,
 } from './outline.js';
 import { bp } from './paths.js';
+import { gated } from './gate.js';
 import { htmlRenderers } from './registry.js';
 import { globalDefsSvg } from './svg/defs.js';
 import { DEFAULT_THEME, themeStyle, type ThemeName } from './themes.js';
@@ -202,7 +203,8 @@ function renderSectionHead(num: number, label: string, title?: string, lede?: st
  */
 function dispatchBlock<K extends BlockType>(kind: K, data: BlockDataMap[K]): string {
   const fn = htmlRenderers[kind] as (data: BlockDataMap[K]) => string;
-  return fn(data);
+  // The parser does not validate: a value of the wrong type stops here (see gate.ts).
+  return gated(kind, data, () => fn(data));
 }
 
 function renderTypedSegment(seg: TypedSegment, ctx: RenderCtx): string {
@@ -490,6 +492,8 @@ export interface Slide {
   readonly source?: string;
   /** The part (divider band) this slide belongs to, for the deck tracker. */
   readonly part?: string;
+  /** An exhibit's status tag ("Non-exhaustive · internal draft"), shown in the slide header's corner. */
+  readonly tag?: string;
   /** Inner HTML for a `<div class="docskin slide">`. */
   readonly html: string;
   /** Vertical alignment of the content (auto by weight, or forced via a heading marker). */
@@ -656,6 +660,9 @@ const ITEM_WEIGHT: Partial<Record<BlockType, number>> = {
  */
 export function blockWeight(seg: TypedSegment): number {
   if (seg.kind === 'meta') return 0;
+  // An exhibit is a whole slide by design: a hero, never sharing the stage
+  // with more than a one-line kicker.
+  if (seg.kind === 'exhibit') return SLIDE_BUDGET;
   if (seg.parseError !== undefined || seg.data === null || seg.data === undefined) return 2;
   const d = seg.data as SizedData;
   if (seg.kind === 'callout' || seg.kind === 'pullquote') return 3;
@@ -729,6 +736,19 @@ const KICKER_WEIGHT = 2.2;
  */
 const SOLO_WEIGHT = 12.5;
 
+/** A block's `lede`: the supporting line a slide prints under its title. */
+function blockLede(data: unknown): string | undefined {
+  const lede = (data as { lede?: unknown } | null | undefined)?.lede;
+  return typeof lede === 'string' && lede.length > 0 ? lede : undefined;
+}
+
+/** An exhibit's status `tag`: the slide prints it in the header's corner. */
+function exhibitTag(type: BlockType | undefined, data: unknown): string | undefined {
+  if (type !== 'exhibit') return undefined;
+  const tag = (data as { tag?: unknown } | null | undefined)?.tag;
+  return typeof tag === 'string' && tag.length > 0 ? tag : undefined;
+}
+
 export function renderSlides(doc: Document, opts: RenderPartsOptions = {}): SlidesResult {
   const title = doc.meta?.title ?? 'Untitled';
   const theme = opts.theme ?? DEFAULT_THEME;
@@ -786,18 +806,15 @@ export function renderSlides(doc: Document, opts: RenderPartsOptions = {}): Slid
         // The first exhibit's lede becomes the slide's supporting line. It is
         // hidden inside the (display:none) section head otherwise — a line the
         // author wrote and the deck silently dropped.
-        const ledeOf = (part: SlidePart): string | undefined => {
-          if (part.kind !== 'block') return undefined;
-          const d = part.data as { lede?: unknown } | undefined;
-          return typeof d?.lede === 'string' && d.lede.length > 0 ? d.lede : undefined;
-        };
-        const lede = parts.map((p) => ledeOf(p.part)).find((l) => l !== undefined);
+        const lede = parts.map((p) => (p.part.kind === 'block' ? blockLede(p.part.data) : undefined)).find((l) => l !== undefined);
+        const tag = parts.map((p) => exhibitTag(p.part.type, p.part.data)).find((t) => t !== undefined);
         slides.push({
           label: label ?? 'Slide',
           ...(heading !== undefined ? { title: heading } : {}),
           ...(lede !== undefined ? { lede } : {}),
           ...(sourceNote !== undefined ? { source: sourceNote } : {}),
           ...(part !== undefined ? { part } : {}),
+          ...(tag !== undefined ? { tag } : {}),
           html,
           align,
           ...(forcedLayout !== undefined ? { layout: forcedLayout } : {}),
@@ -931,9 +948,15 @@ export function renderSlides(doc: Document, opts: RenderPartsOptions = {}): Slid
       if (seg.kind === 'meta') continue;
       const html = renderSegment(seg, ctx);
       const sec = ctx.sections[ctx.sections.length - 1];
+      // The section head and the exhibit's own tag are hidden on a slide, so
+      // the lede and the tag go to the slide header here too.
+      const lede = blockLede(seg.data);
+      const tag = exhibitTag(seg.kind, seg.data);
       slides.push({
         label: sec?.label ?? 'Section',
         ...(sec?.title !== undefined ? { title: sec.title } : {}),
+        ...(lede !== undefined ? { lede } : {}),
+        ...(tag !== undefined ? { tag } : {}),
         html: prose + html,
         parts: [...proseParts, { kind: 'block', html, type: seg.kind, data: seg.data }],
       });

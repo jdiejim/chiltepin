@@ -48,6 +48,8 @@ export type LegendSwatch =
   | 'fill'
   /** A dot node (wardley / quadrant): `fill` / `stroke` / `dash` override paper / ink / solid. */
   | 'node-dot'
+  /** A bar (gantt category, shaded band): `fill` / `stroke` / `dash` override paper / ink / solid; `stroke: none` draws no outline. */
+  | 'node-box'
   /** A plain line with no head — a dependency, a baseline. */
   | 'line'
   /** A dashed line with no head — a non-identifying relation. */
@@ -59,11 +61,11 @@ export interface LegendItem {
   readonly label: string;
   /** The chip text, when `swatch` is `chip` (e.g. `EXT`, `#`, `1 / N`). */
   readonly chip?: string;
-  /** The fill token (`var(--series-1, …)`), when `swatch` is `fill` or `node-dot`. */
+  /** The fill token (`var(--series-1, …)`), when `swatch` is `fill`, `node-dot` or `node-box`. */
   readonly fill?: string;
-  /** The stroke token, when `swatch` is `node-dot` (default `ink`). */
+  /** The stroke token, when `swatch` is `node-dot` or `node-box` (default `ink`). */
   readonly stroke?: string;
-  /** The dash pattern, when `swatch` is `node-dot` (default solid). */
+  /** The dash pattern, when `swatch` is `node-dot` or `node-box` (default solid). */
   readonly dash?: string;
   /** Data path of the series / item this entry stands for (editors click it). */
   readonly path?: string;
@@ -108,6 +110,9 @@ function swatchSvg(kind: LegendSwatch, fill?: string, stroke?: string, dash?: st
       inner = `<circle cx="${SW_W / 2}" cy="${SW_H / 2}" r="5.5" fill="${fill ?? 'var(--paper)'}" stroke="${stroke ?? 'var(--ink)'}" stroke-width="1.5"${dashAttr}/>`;
       break;
     }
+    case 'node-box':
+      inner = nodeSwatch(stroke ?? 'var(--ink)', stroke === 'none' ? 0 : 1.25, fill ?? 'var(--paper)', dash ?? '');
+      break;
     case 'line':
       inner = `<line x1="1" y1="${SW_H / 2}" x2="${SW_W - 1}" y2="${SW_H / 2}" stroke="${stroke ?? 'var(--muted)'}" stroke-width="1.25"/>`;
       break;
@@ -193,12 +198,14 @@ function swatchSvg(kind: LegendSwatch, fill?: string, stroke?: string, dash?: st
 }
 
 /**
- * Renders the legend strip. Returns `''` when `items` has fewer than two
- * entries — a single encoding needs no key. `listPath` tags the strip as the
- * list container of the series / items its entries stand for.
+ * Renders the legend strip. Returns `''` when `items` has fewer than `min`
+ * entries (two by default) — a single encoding needs no key. A block whose
+ * entry carries words printed nowhere else (a gantt category) passes `1`.
+ * `listPath` tags the strip as the list container of the series / items its
+ * entries stand for.
  */
-export function renderLegend(items: readonly LegendItem[], listPath?: string): string {
-  if (items.length < 2) return '';
+export function renderLegend(items: readonly LegendItem[], listPath?: string, min = 2): string {
+  if (items.length < min) return '';
   const parts = items
     .map((it) => {
       const sw =

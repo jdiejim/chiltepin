@@ -1210,9 +1210,13 @@ const WFL_GAP = 14;
 /** The widest the label column gets (px); a label wider than one line wraps to two. */
 const WFL_LABEL_W = 220;
 
-/** An exact value with the unit (default "ms", the former latency-budget type), thousands grouped. */
+/**
+ * An exact value with the author's unit, thousands grouped. No unit, no
+ * suffix: a revenue bridge is not a latency budget. (The old `waterfall`
+ * fence still reads in ms — its alias patch in core names the unit.)
+ */
 function wflFmt(v: number, unit: string | undefined): string {
-  return exactNum(v, unit === undefined ? ' ms' : unit.startsWith(' ') || isWordUnit(unit) ? spaced(unit) : unit);
+  return exactNum(v, unit === undefined ? undefined : unit.startsWith(' ') || isWordUnit(unit) ? spaced(unit) : unit);
 }
 
 /** A word unit (`ms`, `USD`) reads better spaced from its number. */
@@ -1617,8 +1621,10 @@ export function renderChart(data: ChartData): string {
     drawn = { svg: renderRadar(data, labels, series), legend: seriesLegend(series, true) };
   } else {
     // Derive labels when omitted so a bare series still charts (1, 2, 3, …).
+    // A series longer than `labels` keeps every value: the ones past the
+    // last label take their position as a label, never dropped.
     const n = Math.max(labels.length, ...series.map((s) => s.values.length), 0);
-    const cats = labels.length > 0 ? labels : Array.from({ length: n }, (_, i) => String(i + 1));
+    const cats = Array.from({ length: n }, (_, i) => labels[i] ?? String(i + 1));
     const tagLabels = labels.length > 0;
     const body =
       kind === 'bar'

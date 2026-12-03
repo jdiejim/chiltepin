@@ -6,8 +6,8 @@ lists every block by family. Schemas reject unknown fields.
 
 **Shape**: Structure & emphasis — text that must stand out from the page
 (`callout`, `pullquote`, `bignumber`, `takeaways`), plus the document frame
-(`meta`, `divider`, `prose`, `figure`) and one Containment block (`layers`)
-for ordered conceptual tiers.
+(`meta`, `divider`, `prose`, `figure`), one Containment block (`layers`)
+for ordered conceptual tiers, and the composed slide (`exhibit`).
 **Answers**: What must the reader notice or remember? What does this term
 mean (`glossary`, `faq`)?
 **Not this family**: a row of KPIs → `stats` (tables-data.md); a procedure →
@@ -35,6 +35,8 @@ The object form adds `avoid`, the words the doc must not use instead;
 (`W_PROSE_TERM_DRIFT`). This makes the glossary the approved term list.
 #### `figure` — an image with a caption
 A real image with alt text and a caption. Answers: what did it look like?
+`callouts` put numbered badges on the image (`x`, `y` in percent of it) and
+explain each number in a key beside it: "where on the screen is each part?".
 `figure` only for screenshots, photos, and exports from other tools.
 Anything the renderer can draw belongs in a typed diagram block.
 #### `faq` — Q&A accordions (native details, no JS)
@@ -63,3 +65,9 @@ Numbered tiers, each with a kicker, a source, a question, and a body.
 Answers: which tier answers which question? `layers`, not `table`, when the
 content reads as ordered tiers (an L1 / L2 / L3 model); `block` with
 `layers:` when arrows join the tiers.
+#### `exhibit` — a composed slide: panels on a grid
+Panels, each with one primitive (cards, a matrix, phase columns, a hub, any
+block), joined by arrows and brackets, with a legend, a takeaway bar, and a
+status tag. Answers: what is the whole argument on one screen? Pick the
+pattern by the reader's question in `layouts.md`. One panel → the block
+itself; routed edges between many nodes → `block` or `flow`, in a panel.

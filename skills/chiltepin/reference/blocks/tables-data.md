@@ -33,7 +33,10 @@ A column `type` formats its cells. `num` aligns the figures and prints a
 `check` draws yes · no · partial (or true / false) as ✓ ✗ –. `bar` adds a
 quiet bar to a number column that the reader compares.
 `[{ v: Payments, group: true }]` is a section row; `foot` is one totals row.
-Quote a cell that holds a comma. Highlight one column at most.
+Quote a cell that holds a comma. `highlight: true` on one column tints it
+and sets its head in the label colour: the column the argument rests on
+(the slide title's claim). Highlight one column at most; a cell
+`highlight` marks the one answer and still shows inside that column.
 `table`, not `statustable`, when the rows have no status to track; not
 `matrix` when cells are data rather than permissions; not `heatmap` when the
 reader needs the numbers rather than the pattern.

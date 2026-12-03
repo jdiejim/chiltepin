@@ -66,6 +66,33 @@ function wireframeRows(screens: readonly unknown[]): number {
   return max;
 }
 
+/** Every panel of an exhibit, nested panels included. */
+function exhibitPanels(panels: readonly unknown[]): number {
+  let n = 0;
+  for (const p of panels) {
+    if (typeof p !== 'object' || p === null) continue;
+    n += 1;
+    const inner = (p as { panels?: unknown }).panels;
+    if (Array.isArray(inner)) n += exhibitPanels(inner);
+  }
+  return n;
+}
+
+/** Every card an exhibit draws: cards, matrix cells, and column cards, nested panels included. */
+function exhibitCards(panels: readonly unknown[]): number {
+  let n = 0;
+  const len = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+  for (const p of panels) {
+    if (typeof p !== 'object' || p === null) continue;
+    const q = p as { cards?: unknown; rows?: unknown; columns?: unknown; panels?: unknown };
+    n += len(q.cards);
+    if (Array.isArray(q.rows)) for (const r of q.rows) n += len((r as { cells?: unknown } | null)?.cells);
+    if (Array.isArray(q.columns)) for (const c of q.columns) n += len((c as { cards?: unknown } | null)?.cards);
+    if (Array.isArray(q.panels)) n += exhibitCards(q.panels);
+  }
+  return n;
+}
+
 /** True for a real message; false for a frame marker (`frame` / `else` / `end`). */
 function isSequenceMessage(item: unknown): boolean {
   if (typeof item !== 'object' || item === null) return true;
@@ -121,6 +148,11 @@ export const DENSITY_BUDGETS: Partial<Record<BlockType, readonly DensityBudget[]
   threatmodel: [{ field: 'nodes', cap: 16, unit: 'nodes', split: 'Model one trust boundary per block.' }],
   chevrons: [{ field: 'steps', cap: 10, unit: 'steps', split: 'Group steps into phases, one chevrons block per phase.' }],
   roadmap: [{ field: 'items', cap: 30, unit: 'items', split: 'Split the roadmap by theme or by half-year.' }],
+  figure: [{ field: 'callouts', cap: 8, unit: 'callouts', split: 'Keep the parts the text names, or crop the image and use two figures.' }],
+  exhibit: [
+    { field: 'panels', cap: 12, unit: 'panels', split: 'Split the exhibit into two slides, one claim each.', measure: exhibitPanels },
+    { field: 'panels', cap: 36, unit: 'cards', split: 'Keep the cards that prove the title, or split the exhibit into two slides.', measure: exhibitCards },
+  ],
   // Not a count of items — the value IS the drawing's size. The schema stops
   // what the renderer cannot draw (128 bits per row); this stops well short of
   // it, where a reader can no longer count the cells.

@@ -120,7 +120,7 @@ title: Engineering priorities
 levels:
   - { label: Vision, desc: Documentation as a navigable typed model }
   - { label: Strategy, desc: Files on disk are the source of truth }
-  - { label: This quarter, desc: "107 blocks, one look, agent skill" }
+  - { label: This quarter, desc: "108 blocks, one look, agent skill" }
   - { label: This week, desc: Phase 2 blocks shipped }
 ```
 
@@ -1037,6 +1037,32 @@ gates:
   - { label: Permission, desc: The action is granted. }
 ```
 
+## One shared core serves every team and every surface
+
+```exhibit
+cols: 3
+legend:
+  - { id: live, label: Live now, hue: violet, style: bar }
+  - { id: next, label: Joins next quarter, hue: green, style: bar }
+panels:
+  - eyebrow: Built into every app
+    bracket: right
+    cards:
+      - { title: Billing, body: "First · the pilot", cat: live }
+      - { title: Support desk, body: Joins next quarter, cat: next }
+      - { title: Inventory, body: Joins next quarter, cat: next }
+  - hub: { kicker: Built once, title: Core, sub: shared assistant, lines: ["Agents · Memory", "Guards · Evals"] }
+  - eyebrow: Reached from any surface
+    bracket: left
+    align: end
+    cards:
+      - { title: Side panel, body: Beside the work, cat: live }
+      - { title: Jobs API, body: "Batch jobs, alerts", cat: live }
+      - { title: Email, body: Later, tone: dashed }
+  - { col: 2, align: center, eyebrow: Extend without changing the core, chips: ["+ Skill", "+ Model"] }
+takeaway: Each team adds skills to one core instead of building its own stack.
+```
+
 ## Drivers
 
 ```drivers
@@ -1545,7 +1571,7 @@ title: Taking Chiltepin to the enterprise
 description: Where we stand before the enterprise push.
 strengths:
   - Docs-as-code fits existing review workflows
-  - 107 typed blocks cover most technical stories
+  - 108 typed blocks cover most technical stories
   - Renders to HTML, slides, and PDF from one file
 weaknesses:
   - No SSO / SCIM integration yet

@@ -116,7 +116,10 @@ export function insertBodyFor(item: Pick<InsertItem, 'type' | 'alias'>): string 
 export function aliasTemplateBody(name: string): string {
   const alias = BLOCK_ALIASES[name];
   if (alias === undefined) throw new RangeError(`unknown block alias: ${name}`);
-  let body = templateBody(alias.type);
+  // An alias whose patch changes which fields the type reads (a waterfall
+  // `chart` reads `items`, the chart template is a bar chart) brings its own
+  // starter; the patch still writes its key, since the fence is canonical.
+  let body = alias.template ?? templateBody(alias.type);
   for (const [key, value] of Object.entries(alias.patch ?? {})) {
     const line = `${key}: ${String(value)}`;
     const re = new RegExp(`^${key}:.*$`, 'm');

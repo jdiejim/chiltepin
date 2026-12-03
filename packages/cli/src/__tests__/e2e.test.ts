@@ -363,47 +363,41 @@ describe.skipIf(skipIfNotBuilt)('chiltepin CLI (built bin)', () => {
     }
   }, 30_000);
 
-  it('chiltepin new resolves doc templates, block types, and alias spellings', async () => {
+  it('chiltepin new resolves block types and alias spellings; whole-doc templates are gone', async () => {
     const tmp = join(tmpdir(), `chiltepin-e2e-${randomBytes(6).toString('hex')}`);
     mkdirSync(tmp, { recursive: true });
     try {
-      const adr = await runBin(['new', 'adr'], tmp);
-      expect(adr.code).toBe(0);
-      // Templates are finished example docs, not forms — an ADR arrives with a
-      // real decision in it, and the author edits rather than fills in.
-      expect(adr.stdout).toContain('```meta');
-      expect(adr.stdout).toContain('## Consequences');
-      expect(adr.stdout).not.toMatch(/TODO|ADR-NNN|YYYY-MM-DD/);
-
       const seq = await runBin(['new', 'sequence'], tmp);
       expect(seq.code).toBe(0);
+      expect(seq.stdout).toContain('```meta');
       expect(seq.stdout).toContain('```sequence');
 
-      // alias → canonical template + a one-line note (stderr keeps stdout clean)
+      // alias → canonical scaffold + a one-line note (stderr keeps stdout clean)
       const waterfall = await runBin(['new', 'waterfall'], tmp);
       expect(waterfall.code).toBe(0);
       expect(waterfall.stdout).toContain('```chart');
       expect(waterfall.stderr).toContain('now lives in `chart`');
 
-      // bare + non-TTY lists both sections
+      // bare + non-TTY lists the blocks by family, and nothing else
       const list = await runBin(['new'], tmp);
       expect(list.code).toBe(0);
-      expect(list.stdout).toContain('Doc templates:');
-      // Every template name keeps a gap before its description, long names too.
-      const rows = list.stdout.split('Blocks:')[0]?.split('\n').filter((l) => /^ {2}\S/.test(l)) ?? [];
-      expect(rows.length).toBeGreaterThan(5);
-      for (const row of rows) expect(row, row).toMatch(/^ {2}[a-z0-9-]+ {2,}\S/);
       expect(list.stdout).toContain('Blocks:');
+      expect(list.stdout).not.toContain('Doc templates');
+      expect(list.stdout).toContain('Usage: chiltepin new <type>');
 
       // -o writes a file
-      const out = await runBin(['new', 'adr', '-o', 'docs/decisions/001.md'], tmp);
+      const out = await runBin(['new', 'erd', '-o', 'docs/data/model.md'], tmp);
       expect(out.code).toBe(0);
-      expect(existsSync(join(tmp, 'docs/decisions/001.md'))).toBe(true);
+      expect(existsSync(join(tmp, 'docs/data/model.md'))).toBe(true);
 
-      // unknown names fail with a pointer to the picker
-      const nope = await runBin(['new', 'nope'], tmp);
-      expect(nope.code).toBe(2);
-      expect(nope.stderr).toContain('Unknown template or block');
+      // A whole-document template name is no longer a thing to create: a doc
+      // takes its outline from its own facts, not from an ADR skeleton.
+      for (const gone of ['adr', 'runbook', 'design-doc', 'deck']) {
+        const r = await runBin(['new', gone], tmp);
+        expect(r.code, gone).toBe(2);
+        expect(r.stderr, gone).toContain('Unknown block type');
+        expect(r.stdout, gone).toBe('');
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

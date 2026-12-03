@@ -146,17 +146,17 @@ describe('chiltepin sync --out (W-4)', () => {
   });
 });
 
-describe('chiltepin new / block / template -o', () => {
-  it('refuses to write a template over an existing document', async () => {
+describe('chiltepin new -o', () => {
+  it('refuses to write a scaffold over an existing document', async () => {
     const { root, cleanup } = await temp();
     try {
-      await writeFile(join(root, 'adr.md'), PRECIOUS);
-      await expect(writeNewDoc({ cwd: root, type: 'adr', out: 'adr.md' })).rejects.toThrow(
+      await writeFile(join(root, 'flow.md'), PRECIOUS);
+      await expect(writeNewDoc({ cwd: root, type: 'sequence', out: 'flow.md' })).rejects.toThrow(
         /--force/,
       );
-      expect(await readFile(join(root, 'adr.md'), 'utf8')).toBe(PRECIOUS);
-      await writeNewDoc({ cwd: root, type: 'adr', out: 'adr.md', force: true });
-      expect(await readFile(join(root, 'adr.md'), 'utf8')).not.toBe(PRECIOUS);
+      expect(await readFile(join(root, 'flow.md'), 'utf8')).toBe(PRECIOUS);
+      await writeNewDoc({ cwd: root, type: 'sequence', out: 'flow.md', force: true });
+      expect(await readFile(join(root, 'flow.md'), 'utf8')).not.toBe(PRECIOUS);
     } finally {
       await cleanup();
     }

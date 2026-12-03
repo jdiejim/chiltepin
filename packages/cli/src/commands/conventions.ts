@@ -81,3 +81,42 @@ export function lintConventions(
 
   return diagnostics;
 }
+
+/**
+ * Finds documents that need an output page another page already owns
+ * (`E_PAGE_COLLISION`). The site index owns `index.html`, and each document
+ * owns `<slug>.html` and its deck `<slug>.slides.html`. So `index.md` needs
+ * the index's page, and `foo.slides.md` needs the deck of `foo.md`.
+ *
+ * The first owner of a path keeps it. Each later document gets one error
+ * that names both sources. `chiltepin build` leaves that document out, and
+ * `chiltepin check` reports the same error before a build.
+ *
+ * @param docs - The documents under the docs root, in build order: `slug`
+ *   (path under the docs root without `.md`) and `file` (for the message).
+ */
+export function pageCollisions(
+  docs: ReadonlyArray<{ readonly slug: string; readonly file: string }>,
+): Diagnostic[] {
+  const owners = new Map<string, string>([['index.html', 'the site index']]);
+  const diagnostics: Diagnostic[] = [];
+  for (const d of docs) {
+    const page = `${d.slug}.html`;
+    const deck = `${d.slug}.slides.html`;
+    const taken = owners.has(page) ? page : owners.has(deck) ? deck : undefined;
+    if (taken !== undefined) {
+      diagnostics.push({
+        file: d.file,
+        level: 'error',
+        code: 'E_PAGE_COLLISION',
+        message: `${d.file} and ${owners.get(taken) ?? 'another page'} have the same output path, ${taken}. The site cannot build both.`,
+        value: taken,
+        hint: `Rename ${d.file}. Then update the links and refs that use its old name.`,
+      });
+      continue;
+    }
+    owners.set(page, d.file);
+    owners.set(deck, `the slide deck of ${d.file}`);
+  }
+  return diagnostics;
+}

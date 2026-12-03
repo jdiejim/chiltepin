@@ -64,20 +64,28 @@ export function slugFromTitle(title: string): string {
 }
 
 /**
- * The gap index a drop at viewport `y` lands in: one slot per segment,
- * crossing a segment's vertical midpoint moves the drop below it. `minIndex`
+ * The gap index a drop at viewport `y` lands in: the gap right below the
+ * lowest segment whose vertical midpoint the pointer has crossed. `minIndex`
  * keeps drops out of the locked gap above the meta cover.
+ *
+ * Each rect carries its segment `index` because not every segment has a rect
+ * on the canvas — the meta cover is drawn without a block shell — so a rect's
+ * position in the list says nothing about which gap sits under it.
  */
 export function dropGapIndex(
   y: number,
-  segments: ReadonlyArray<{ readonly top: number; readonly bottom: number }>,
+  segments: ReadonlyArray<{
+    readonly index: number;
+    readonly top: number;
+    readonly bottom: number;
+  }>,
   minIndex = 0,
 ): number {
-  let index = 0;
+  let gap = minIndex;
   for (const r of segments) {
-    if (y > (r.top + r.bottom) / 2) index += 1;
+    if (y > (r.top + r.bottom) / 2) gap = Math.max(gap, r.index + 1);
   }
-  return Math.max(index, minIndex);
+  return gap;
 }
 
 /** What a file import should do, decided from the name + contents alone. */

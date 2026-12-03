@@ -5,12 +5,15 @@
  * every subtask's cells, matrix `cols` ↔ `rows.N.cells`, journey `stages` ↔
  * `rows.N.cells` + the `emotion` curve, heatmap `xLabels` ↔ `rows.N.values`).
  *
- * Adding or deleting a column must touch ALL of those lists in ONE commit
- * (one applyOp → one undo step), mirroring the compound table-column reorder
- * in `drag.ts`. No React, no DOM — the glue lives in `DirectLayer.tsx`.
+ * Adding, deleting or REORDERING a column must touch ALL of those lists in
+ * ONE commit (one applyOp → one undo step). A single cell of an aligned row
+ * is never removed or moved on its own — that shifts the rest of the row
+ * under the wrong headers — so {@link alignedCellFor} lets every entry point
+ * (Backspace, arrows, hover ×, the micro-editor's item tools) recognise one.
+ * No React, no DOM — the glue lives in `DirectLayer.tsx` / `useDrag.ts`.
  */
 
-import type { PathSet } from './drag.js';
+import { permutationFor, type PathSet } from './drag.js';
 import type { PathSeg } from './paths.js';
 
 /** How one block kind spells its aligned column structure. */
@@ -31,7 +34,15 @@ interface ColumnSpec {
   }>;
   /** Deleting below this many columns is refused (schema `min(1)` etc.). */
   readonly minCols: number;
+  /**
+   * The PATH SHAPES of the aligned cell arrays (dot-joined, the same lists
+   * `cellArrays` resolves): an item of a list that matches is one cell.
+   */
+  readonly cellLists: readonly RegExp[];
 }
+
+/** `rows.N.cells` — the row shape statustable, matrix and journey share. */
+const ROW_CELLS = /^rows\.\d+\.cells$/;
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -69,6 +80,7 @@ const SPECS: Readonly<Record<string, ColumnSpec>> = {
     colsPath: 'columns',
     newHeader: () => 'New column',
     minCols: 1,
+    cellLists: [/^rows\.\d+$/, /^foot$/],
     // A table row IS its cells array; the `foot` (totals) row aligns too. A
     // group row (`[{ v, group: true }]`) is one label cell: it never gains or
     // loses a column.
@@ -85,6 +97,7 @@ const SPECS: Readonly<Record<string, ColumnSpec>> = {
     colsPath: 'columns',
     newHeader: () => 'New column',
     minCols: 1,
+    cellLists: [ROW_CELLS, /^rows\.\d+\.subtasks\.\d+\.cells$/],
     cellArrays: (data) => {
       const out = rowCellArrays(data, 'cells', '');
       arrayAt(data, 'rows').forEach((row, ri) => {
@@ -105,12 +118,14 @@ const SPECS: Readonly<Record<string, ColumnSpec>> = {
     colsPath: 'cols',
     newHeader: () => 'New column',
     minCols: 1, // schema: cols.min(1)
+    cellLists: [ROW_CELLS],
     cellArrays: (data) => rowCellArrays(data, 'cells', ''),
   },
   journey: {
     colsPath: 'stages',
     newHeader: () => ({ label: 'New stage' }),
     minCols: 1,
+    cellLists: [ROW_CELLS, /^emotion$/],
     cellArrays: (data) => {
       const out = rowCellArrays(data, 'cells', '');
       // The emotion curve is one NUMBER per stage — pad with the neutral 3.
@@ -123,12 +138,14 @@ const SPECS: Readonly<Record<string, ColumnSpec>> = {
     colsPath: 'xLabels',
     newHeader: () => 'New',
     minCols: 1, // schema: xLabels.min(1)
+    cellLists: [/^rows\.\d+\.values$/],
     cellArrays: (data) => rowCellArrays(data, 'values', 0),
   },
   storymap: {
     colsPath: 'backbone',
     newHeader: () => ({ label: 'New step' }),
     minCols: 1, // schema: backbone.min(1)
+    cellLists: [/^slices\.\d+\.cells$/],
     // Every slice's `cells` must stay one-per-backbone-step (the schema
     // validates the alignment) — a new step pads each slice with an empty cell.
     cellArrays: (data) =>
@@ -152,6 +169,72 @@ export function columnIndexFromPath(kind: string, path: string): number | null {
   if (spec === undefined) return null;
   const m = new RegExp(`^${spec.colsPath}\\.(\\d+)$`).exec(path);
   return m !== null ? Number(m[1]) : null;
+}
+
+/**
+ * The column a `data-bp` path sits under, when the path is a column header or
+ * a leaf inside one (`backbone.2.label` → 2; `columns.1` → 1). Null otherwise.
+ */
+export function columnHeaderIndex(kind: string, path: string): number | null {
+  const spec = SPECS[kind];
+  if (spec === undefined) return null;
+  const m = new RegExp(`^${spec.colsPath}\\.(\\d+)(?:\\..+)?$`).exec(path);
+  return m !== null ? Number(m[1]) : null;
+}
+
+/** One cell of a column-aligned row: the list it sits in and its column. */
+export interface AlignedCell {
+  /** The cell array's dot-joined path (`rows.2`, `rows.2.cells`, `foot`). */
+  readonly listPath: string;
+  readonly index: number;
+}
+
+/**
+ * The aligned cell a `data-bp` path addresses, or null. `rows.2.1` in a table,
+ * `foot.1`, `rows.0.cells.3` in a matrix, `rows.0.values.3` in a heatmap,
+ * `emotion.2` in a journey — each is ONE cell of a row that must keep one
+ * cell per column. Such a part is edited in place: it is never deleted or
+ * reordered alone.
+ */
+export function alignedCellFor(kind: string, path: string): AlignedCell | null {
+  const spec = SPECS[kind];
+  if (spec === undefined) return null;
+  const m = /^(.+)\.(\d+)$/.exec(path);
+  if (m === null) return null;
+  const listPath = m[1] as string;
+  return spec.cellLists.some((re) => re.test(listPath)) ? { listPath, index: Number(m[2]) } : null;
+}
+
+/**
+ * The writes that MOVE column `from` into gap `gap` (insert-before semantics,
+ * 0 … n): the header list AND every aligned cell array, reordered by the same
+ * permutation (one applyOp → one undo step). Short rows are padded to the
+ * column count first, so a cell that did not exist moves as an empty one;
+ * cells beyond the column count keep their tail positions. Null when the
+ * kind has no column structure or the move is a no-op / out of range.
+ *
+ * A permutation is a whole-list write by nature — no per-index path
+ * expresses it. Core's `setYamlPath` moves the author's own YAML nodes, so
+ * the untouched cells keep their source text.
+ */
+export function reorderColumnSets(
+  kind: string,
+  data: unknown,
+  from: number,
+  gap: number,
+): PathSet[] | null {
+  const spec = SPECS[kind];
+  if (spec === undefined) return null;
+  const cols = arrayAt(data, spec.colsPath);
+  const perm = permutationFor(cols.length, from, gap);
+  if (perm === null) return null;
+  const sets: PathSet[] = [{ path: [spec.colsPath], value: perm.map((i) => cols[i]) }];
+  for (const arr of spec.cellArrays(data)) {
+    const padded = arr.cells.slice();
+    while (padded.length < cols.length) padded.push(arr.pad);
+    sets.push({ path: arr.path, value: [...perm.map((i) => padded[i]), ...padded.slice(cols.length)] });
+  }
+  return sets;
 }
 
 /**

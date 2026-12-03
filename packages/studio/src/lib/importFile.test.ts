@@ -74,9 +74,9 @@ describe('slugFromTitle', () => {
 
 describe('dropGapIndex', () => {
   const segs = [
-    { top: 0, bottom: 100 },
-    { top: 100, bottom: 300 },
-    { top: 300, bottom: 340 },
+    { index: 0, top: 0, bottom: 100 },
+    { index: 1, top: 100, bottom: 300 },
+    { index: 2, top: 300, bottom: 340 },
   ];
 
   it('maps a pointer Y to the nearest gap (midpoint rule)', () => {
@@ -90,6 +90,36 @@ describe('dropGapIndex', () => {
     expect(dropGapIndex(10, segs, 1)).toBe(1);
     expect(dropGapIndex(999, segs, 1)).toBe(3);
     expect(dropGapIndex(0, [], 0)).toBe(0);
+  });
+
+  /**
+   * What the canvas really hands over for a doc with a cover: the cover
+   * (segment 0) has no block shell, so the list starts at segment 1. Counting
+   * rects put every drop one gap too high.
+   */
+  describe('a doc whose cover has no shell', () => {
+    const shells = [
+      { index: 1, top: 100, bottom: 200 },
+      { index: 2, top: 220, bottom: 420 },
+      { index: 3, top: 440, bottom: 480 },
+    ];
+
+    it('a drop below the last block appends', () => {
+      expect(dropGapIndex(999, shells, 1)).toBe(4);
+    });
+
+    it('a drop between two blocks lands between them', () => {
+      expect(dropGapIndex(210, shells, 1)).toBe(2); // under segment 1
+      expect(dropGapIndex(430, shells, 1)).toBe(3); // under segment 2
+    });
+
+    it('a drop above the first block lands right under the cover', () => {
+      expect(dropGapIndex(50, shells, 1)).toBe(1);
+    });
+
+    it('does not depend on the order the shells are listed in', () => {
+      expect(dropGapIndex(430, [...shells].reverse(), 1)).toBe(3);
+    });
   });
 });
 

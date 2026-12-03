@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { columnHeaderIndex, reorderColumnSets } from './columnOps.js';
 import { defaultWriteCell, specFor } from './connect.js';
 import {
   applyReorder,
@@ -33,15 +34,19 @@ import {
   insertionIndex,
   isDragGesture,
   kanbanCardMoveSets,
+  listAxis,
   ringGap,
   ringGapPoint,
   tableColumnReorderSets,
+  wrappedInsertion,
+  wrappedLayout,
   MATERIALIZE_TOAST,
   type Box,
   type DragTarget,
   type GridGeom,
   type Placement,
   type Point,
+  type WrappedLayout,
 } from './drag.js';
 import {
   groupMoveSets,
@@ -58,6 +63,7 @@ import {
   classifyPart,
   kanbanPathAfterMove,
   pathAfterReorder,
+  planAlignedCellNav,
   planCellNav,
   planItemArrow,
   type ArrowKey,
@@ -186,6 +192,8 @@ interface ReorderCtx {
   readonly axis: 'x' | 'y';
   readonly boxes: readonly Box[];
   readonly centers: readonly number[];
+  /** Set when the list wraps into lines (a card grid): the gap is 2-D then. */
+  readonly wrapped: WrappedLayout | null;
   gap: number | null;
 }
 
@@ -319,6 +327,7 @@ export function useDiagramDrag(args: {
           axis,
           boxes,
           centers: centersAlong(boxes, axis),
+          wrapped: t.mode === 'table-cols' ? null : wrappedLayout(boxes),
           gap: null,
         };
       }
@@ -458,6 +467,14 @@ export function useDiagramDrag(args: {
             height: rb.height,
           },
         });
+        return;
+      }
+      if (ctx.kind === 'reorder' && ctx.wrapped !== null) {
+        // A list that wraps (a card grid): the gap is found on the line under
+        // the pointer, and the indicator spans that line only.
+        const at = wrappedInsertion(ctx.boxes, ctx.wrapped, px, py);
+        ctx.gap = at.gap;
+        setVisuals({ ghost, drop: at.indicator, snap: null });
         return;
       }
       if (ctx.kind === 'reorder') {
@@ -670,7 +687,7 @@ export function nudgePart(args: {
     if (arr === null) return null;
     const boxes = itemBoxes(wrap, listPath, arr.length);
     if (boxes === null) return null;
-    const axis = target.mode === 'table-cols' ? 'x' : dominantAxis(boxes);
+    const axis = target.mode === 'table-cols' ? 'x' : listAxis(boxes);
     if ((axis === 'x') !== horizontal) return null;
     const gap = dir < 0 ? target.index - 1 : target.index + 2;
     if (target.mode === 'table-cols') {
@@ -773,7 +790,11 @@ export function nudgePart(args: {
 /**
  * Applies one arrow press to the selected part:
  *
- * - table cell → NAVIGATE the cell cursor (`moved: false`, YAML untouched);
+ * - a cell of a column-aligned row (table cell or total, matrix / heatmap /
+ *   journey / statustable cell) → NAVIGATE the cell cursor (`moved: false`,
+ *   YAML untouched);
+ * - a column header of those kinds → the COMPOUND reorder (header + the cell
+ *   of every row, one commit);
  * - grid node / group / kanban card / table column / v8-mapped items → same
  *   op path as the ⌥-nudge (axis-gated, swap-if-occupied, quick-mode
  *   materialize); a group with `grow` (⇧ held) grows/shrinks its span by one
@@ -827,6 +848,18 @@ export function moveSelectedPart(args: {
     return next === null ? null : { path: `rows.${next.row}.${next.col}`, moved: false };
   }
 
+  if (cls.kind === 'cell') {
+    // A cell of any other column-aligned row: the cursor moves, the YAML does
+    // not — one cell never reorders on its own.
+    const next = planAlignedCellNav({
+      listPath: cls.listPath,
+      index: cls.index,
+      key,
+      lengthOf: (lp) => listOf(data, lp)?.length ?? null,
+    });
+    return next === null ? null : { path: next, moved: false };
+  }
+
   if (cls.kind === 'grid' && `${cls.listPath}.${cls.index}` !== path) {
     // A leaf inside a grid node (a state's name text): move the NODE — the
     // selection stays on the leaf (the node keeps its index).
@@ -841,17 +874,28 @@ export function moveSelectedPart(args: {
     const boxes = itemBoxes(wrap, cls.listPath, arr.length);
     if (boxes === null) return null;
     const plan = planItemArrow({
-      axis: dominantAxis(boxes),
+      axis: listAxis(boxes),
       key,
       index: cls.index,
       length: arr.length,
     });
     if (plan === null) return null;
+    // A leaf selection (`terms.0.term`) stays on the same leaf after the move.
+    const moved = { path: `${cls.listPath}.${plan.newIndex}${cls.suffix ?? ''}`, moved: true };
+    if (columnHeaderIndex(host.kind, `${cls.listPath}.${cls.index}`) !== null) {
+      // A column header (matrix `cols`, heatmap `xLabels`, journey `stages`,
+      // statustable `columns`, storymap `backbone`): the cells of every row
+      // move with it, as ONE commit — a header alone would leave each value
+      // under the wrong label.
+      const sets = reorderColumnSets(host.kind, data, cls.index, plan.gap);
+      if (sets === null) return null;
+      host.commitPaths(sets);
+      return moved;
+    }
     const next = applyReorder(arr, cls.index, plan.gap);
     if (next === null) return null;
     host.commitPath(parseBlockPath(cls.listPath), next);
-    // A leaf selection (`terms.0.term`) stays on the same leaf after the move.
-    return { path: `${cls.listPath}.${plan.newIndex}${cls.suffix ?? ''}`, moved: true };
+    return moved;
   }
 
   // Everything else shares the ⌥-nudge op path.

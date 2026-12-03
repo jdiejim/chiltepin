@@ -389,6 +389,63 @@ describe('moveSegment', () => {
     expect(moveSegment(THREE, doc, 1, 2)).toBe(THREE);
   });
 
+  /**
+   * A block between two prose runs: taking it out merges the runs into one
+   * segment, so the document it is put back into is one segment shorter than
+   * the index arithmetic of a plain removal.
+   */
+  describe('a block between two prose runs', () => {
+    const COVER = '```meta\ntitle: T\n```\n';
+    const SANDWICH = `${COVER}\nPara one.\n\n\`\`\`callout\ntitle: Moved\n\`\`\`\n\nPara two.\n`;
+    const WITH_TAIL = `${SANDWICH}\n\`\`\`divider\ntitle: Tail\n\`\`\`\n`;
+
+    /** `kind` for a block, `prose(…)` with its text on one line for a run. */
+    function outline(source: string): string[] {
+      return parseDocument(source, 'check').segments.map((s) =>
+        s.kind === 'markdown' ? `prose(${s.text.trim().replace(/\s+/g, ' ')})` : s.kind,
+      );
+    }
+
+    it('moves down one slot: it lands under the second run, above the next block', () => {
+      const doc = parseDocument(WITH_TAIL, 'd');
+      expect(outline(WITH_TAIL)).toEqual([
+        'meta',
+        'prose(Para one.)',
+        'callout',
+        'prose(Para two.)',
+        'divider',
+      ]);
+      const result = moveSegment(WITH_TAIL, doc, 2, 4);
+      expect(outline(result)).toEqual(['meta', 'prose(Para one. Para two.)', 'callout', 'divider']);
+    });
+
+    it('moves down to the end of the document instead of throwing', () => {
+      const doc = parseDocument(SANDWICH, 'd');
+      const result = moveSegment(SANDWICH, doc, 2, doc.segments.length);
+      expect(outline(result)).toEqual(['meta', 'prose(Para one. Para two.)', 'callout']);
+      expect(result.endsWith('```\n')).toBe(true);
+    });
+
+    it('moves down past the next block when the gap asks for it', () => {
+      const doc = parseDocument(WITH_TAIL, 'd');
+      const result = moveSegment(WITH_TAIL, doc, 2, doc.segments.length);
+      expect(outline(result)).toEqual(['meta', 'prose(Para one. Para two.)', 'divider', 'callout']);
+    });
+
+    it('moves up: it lands above the first run, and the runs merge below it', () => {
+      const doc = parseDocument(WITH_TAIL, 'd');
+      const result = moveSegment(WITH_TAIL, doc, 2, 1);
+      expect(outline(result)).toEqual(['meta', 'callout', 'prose(Para one. Para two.)', 'divider']);
+    });
+
+    it('keeps the moved block byte for byte', () => {
+      const doc = parseDocument(SANDWICH, 'd');
+      const result = moveSegment(SANDWICH, doc, 2, doc.segments.length);
+      const moved = parseDocument(result, 'r').segments[2] as Segment & { raw: string };
+      expect(moved.raw).toBe('title: Moved');
+    });
+  });
+
   it('throws RangeError for out-of-range indices', () => {
     const doc = parseDocument(THREE, 'three');
     expect(() => moveSegment(THREE, doc, 3, 0)).toThrow(RangeError);

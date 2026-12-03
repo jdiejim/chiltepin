@@ -29,13 +29,18 @@ body{background:var(--paper-2);font-family:var(--font-body);color:var(--ink);}
   padding:26px 44px 24px;border:1px solid var(--rule-solid);border-radius:6px;box-shadow:none;
   overflow:hidden;background:var(--paper);--scale:1.5;}
 .docskin.slide.active{display:flex;flex-direction:column;}
+/* The slide is a size container, so its header type scales with the stage the
+   way the fitted content does: a small window shows a small slide, not a big
+   title over a shrunken exhibit. */
+.docskin.slide{container-type:inline-size;}
 /* Slide header: title top-left, section top-right, hairline rule beneath. */
 .slide-hd{flex:0 0 auto;display:flex;justify-content:space-between;align-items:baseline;gap:18px;
   margin-bottom:20px;padding-bottom:14px;border-bottom:1px solid var(--rule);}
-.slide-hd-l{font-family:var(--font-display);font-weight:700;font-size:25px;line-height:1.15;letter-spacing:-.01em;color:var(--ink);min-width:0;}
+/* The action title is a sentence the slide proves, set in the serif. */
+.slide-hd-l{font-family:var(--font-serif);font-weight:700;font-size:min(25px,2.3cqi);line-height:1.18;letter-spacing:-.005em;color:var(--ink);min-width:0;}
 /* The supporting line under an action title: the sentence that makes the
    title an argument. Fixed size — it belongs to the header, not the exhibit. */
-.slide-hd-sub{font-family:var(--font-body);font-weight:400;font-size:15px;line-height:1.45;color:var(--muted);letter-spacing:0;margin-top:6px;max-width:78ch;}
+.slide-hd-sub{font-family:var(--font-body);font-weight:400;font-size:min(15px,1.4cqi);line-height:1.45;color:var(--muted);letter-spacing:0;margin-top:6px;max-width:78ch;}
 .slide-hd-r{display:flex;align-items:center;gap:14px;font-family:var(--font-mono);font-size:11px;text-transform:uppercase;letter-spacing:.14em;color:var(--soft);font-weight:500;white-space:nowrap;}
 /* Deck tracker: the parts of the deck with the current one lit — "you are
    here", the strip every long consulting deck carries. Outlined mono chips;
@@ -75,6 +80,18 @@ body{background:var(--paper-2);font-family:var(--font-body);color:var(--ink);}
 /* auto-fit card grids (drivers/options) need the full stage width — inside a
    shrink-wrapped inner they collapse to fewer columns and wrap lopsidedly. */
 .slide-inner:has(.dv-grid),.slide-inner:has(.op-grid){width:100%;}
+/* An exhibit is the whole stage. It lays out at the full stage width
+   (1120px less the slide padding) whatever the window, and the fitter scales
+   the composition as one picture, the way a slide does — it never falls
+   back to the stacked phone layout. Its status tag moves up into the slide
+   header. */
+.slide-inner:has(.ex){width:1032px;max-width:none;flex:none;}
+/* A figure with callouts is a screenshot and its key: it takes the stage width,
+   so the key sits beside the image, and the fitter scales it for height. */
+.docskin.slide .slide-inner:has(.fig-callouts){width:100%;}
+.docskin.slide .fig-callouts{margin:0;}
+.docskin.slide .ex{margin:0;container-type:normal;padding:12px 14px 10px;}
+.docskin.slide .ex-top{display:none;}
 /* Tall TEXT lists (checklists, takeaways, steps, glossaries, long prose
    lists) break into columns on the stage — horizontal space instead of one
    skinny centered strip that fit() would shrink. The deck JS adds the class
@@ -266,6 +283,34 @@ body{background:var(--paper-2);font-family:var(--font-body);color:var(--ink);}
   .docskin.slide .rv-hide{visibility:visible!important;opacity:1!important;}}
 `;
 
+/**
+ * Splits the lines of a highlighted `<pre>` (its inner HTML) into two
+ * columns of whole lines: the first half, the rest, and how many lines the
+ * first holds. `undefined` when the snippet has under `minLines` lines, or
+ * is not made of line spans.
+ *
+ * Every line of a snippet is one `<span class="cl">…</span>` with its line
+ * break inside it (`blocks/code.ts`), so the cut falls BETWEEN two line
+ * spans. Cutting at the line break itself left the first half one `</span>`
+ * short, and the deck then never split any snippet.
+ *
+ * The deck script carries this function by its source (`DECK_JS`), so it
+ * must stay self-contained: no imports, no names from this module.
+ */
+export function splitCodeColumns(
+  html: string,
+  minLines: number,
+): { first: string; second: string; lines: number } | undefined {
+  const rows = html.split(/(?=<span class="cl[ "])/);
+  if (rows.length < minLines || (rows[0] ?? '').indexOf('<span class="cl') !== 0) return undefined;
+  const balanced = (s: string): boolean => (s.match(/<span/g) || []).length === (s.match(/<\/span/g) || []).length;
+  const mid = Math.ceil(rows.length / 2);
+  const first = rows.slice(0, mid).join('');
+  const second = rows.slice(mid).join('');
+  if (!balanced(first) || !balanced(second)) return undefined;
+  return { first, second, lines: mid };
+}
+
 const DECK_JS = `(function(){
   var slides=[].slice.call(document.querySelectorAll('.slide'));
   if(!slides.length)return;
@@ -289,8 +334,9 @@ const DECK_JS = `(function(){
   });
   // A slide whose only exhibit is ONE tall code block reads at half scale —
   // split the snippet into a two-column spread instead (top-down, left column
-  // first, like a printed listing). Only when the highlight spans balance, so
+  // first, like a printed listing). The cut falls between two line spans, so
   // markup never tears.
+  var splitCode=${splitCodeColumns.toString()};
   [].slice.call(document.querySelectorAll('.slide')).forEach(function(sl){
     var inner=sl.querySelector('.slide-inner');
     if(!inner)return;
@@ -298,15 +344,14 @@ const DECK_JS = `(function(){
     if(blocks.length!==1)return;
     var pre=blocks[0].querySelector('pre');
     if(!pre)return;
-    var lines=pre.innerHTML.split('\\n');
-    if(lines.length<18)return;
-    var mid=Math.ceil(lines.length/2);
-    var a=lines.slice(0,mid).join('\\n'),c=lines.slice(mid).join('\\n');
-    var balanced=function(s){return (s.match(/<span/g)||[]).length===(s.match(/<\\/span/g)||[]).length;};
-    if(!balanced(a)||!balanced(c))return;
+    var cut=splitCode(pre.innerHTML,17);
+    if(!cut)return;
     var clone=blocks[0].cloneNode(true);
-    pre.innerHTML=a;
-    clone.querySelector('pre').innerHTML=c;
+    pre.innerHTML=cut.first;
+    clone.querySelector('pre').innerHTML=cut.second;
+    // Line numbers: the second column goes on counting where the first stops.
+    var from=parseInt(blocks[0].style.getPropertyValue('--code-start'),10);
+    if(!isNaN(from))clone.style.setProperty('--code-start',String(from+cut.lines));
     var wrap=document.createElement('div');
     wrap.className='sl-code-cols';
     blocks[0].parentNode.insertBefore(wrap,blocks[0]);
@@ -369,6 +414,23 @@ const DECK_JS = `(function(){
     inner.style.transform='none';
     // getBoundingClientRect reflects the real rendered size (incl. SVG diagrams),
     // unlike scrollHeight which under-reports for inline SVG → content got clipped.
+    // An exhibit reflows: try a few layout widths around the stage width and
+    // keep the one that fills the stage at the largest scale. A tall exhibit
+    // lays out wider (its cards wrap less, so it gets shorter); a short one
+    // lays out narrower and scales up. The composition never stacks.
+    if(inner.querySelector('.ex')){
+      var cw=content.clientWidth,ch=content.clientHeight,best=null;
+      [0.78,0.86,0.94,1,1.08,1.18,1.3,1.42].forEach(function(f){
+        var w=Math.round(cw*f);
+        inner.style.width=w+'px';
+        var h=inner.getBoundingClientRect().height;
+        if(!h)return;
+        var fs=Math.min(1.5,cw/w,ch/h);
+        if(!best||fs>best.s+0.004)best={w:w,s:fs};
+      });
+      if(best){inner.style.width=best.w+'px';inner.style.transform='scale('+(best.s*0.98)+')';}
+      return;
+    }
     var r=inner.getBoundingClientRect();
     if(!r.width||!r.height)return;
     // Scale to fit BOTH axes; allow enlarging small content a little so a lone
@@ -456,9 +518,15 @@ export function toSlides(doc: Document, opts: RenderPartsOptions = {}): string {
                   .join('') +
                 `</div>`
               : '';
+          // An exhibit's status tag ("Internal draft") takes the corner the
+          // section label would hold.
+          const corner =
+            sl.tag !== undefined
+              ? `<span class="slide-tag">${esc(sl.tag)}</span>`
+              : `<span>${nn} · ${esc(sl.label)}</span>`;
           header =
             `<div class="slide-hd"><div class="slide-hd-l">${esc(heading)}${sub}</div>` +
-            `<div class="slide-hd-r">${tracker}<span>${nn} · ${esc(sl.label)}</span></div></div>`;
+            `<div class="slide-hd-r">${tracker}${corner}</div></div>`;
         }
       }
       const alignCls = sl.align === 'top' ? ' sl-top' : sl.align === 'bottom' ? ' sl-bottom' : '';

@@ -25,9 +25,10 @@ import {
   type Diagnostic,
   type Document,
 } from 'chiltepin-core';
+import { resolve } from 'node:path';
 import { GEOMETRY_TYPES, geometryReport, type GeometryReport } from 'chiltepin-render';
-import { encodingDiagnostics, loadDocs, type DocFile } from '../io/files.js';
-import { lintConventions } from './conventions.js';
+import { encodingDiagnostics, loadDocFiles, loadDocs, matchDocs, type DocFile } from '../io/files.js';
+import { lintConventions, pageCollisions } from './conventions.js';
 import { lintFit } from './fit.js';
 
 /** The prose-lint codes, as a set for the strict-prose escalation. */
@@ -77,8 +78,13 @@ export function lintGeometry(doc: Document, file: string, validation: readonly D
 
 /** Inputs to {@link runCheck}. */
 interface CheckOptions {
-  /** Glob patterns to expand. */
+  /** Glob patterns to expand. A path to a file or a directory is not a glob (see `matchDocs`). */
   readonly patterns: readonly string[];
+  /**
+   * Documents to check by path, with no glob expansion. When set, these are
+   * the checked files and `patterns` is not read (`chiltepin review`).
+   */
+  readonly files?: readonly string[];
   /** Working directory. */
   readonly cwd: string;
   /** Docs root for slug derivation. */
@@ -93,6 +99,8 @@ export interface CheckResult {
   readonly diagnostics: readonly Diagnostic[];
   /** Files that were checked. */
   readonly files: readonly string[];
+  /** The patterns that matched no file. The caller decides if that is an error. */
+  readonly unmatched: readonly string[];
   /** Per-file source lines, for code frames (keyed by the diagnostic `file`). */
   readonly sources: ReadonlyMap<string, readonly string[]>;
   /** Suggested exit code: 0 = clean, 1 = errors present. */
@@ -106,7 +114,11 @@ export interface CheckResult {
  * @returns Aggregated diagnostics + suggested exit code.
  */
 export async function runCheck(opts: CheckOptions): Promise<CheckResult> {
-  const docs = await loadDocs(opts.patterns, opts.cwd, opts.docsRoot);
+  const matched =
+    opts.files !== undefined
+      ? { docs: await loadDocFiles(opts.files, opts.cwd, opts.docsRoot), unmatched: [] }
+      : await matchDocs(opts.patterns, opts.cwd, opts.docsRoot);
+  const docs = matched.docs;
   // A file that is not UTF-8 is reported, not parsed: validating the
   // replacement characters it decodes to would call mojibake a clean document.
   const parse = (list: readonly DocFile[]): { doc: Document; file: string }[] =>
@@ -140,10 +152,17 @@ export async function runCheck(opts: CheckOptions): Promise<CheckResult> {
   // file still finds the documents it links to. Context docs come first, so
   // a duplicate id is reported on the checked file; only the checked files'
   // findings are kept.
-  const checked = new Set(docs.map((d) => d.absolute));
-  const context = (await loadDocs([`${opts.docsRoot}/**/*.md`], opts.cwd, opts.docsRoot)).filter(
-    (d) => !checked.has(d.absolute),
-  );
+  // `resolve` gives both sides one spelling: a path the caller wrote and a
+  // path the glob found can differ in separators.
+  const checked = new Set(docs.map((d) => resolve(d.absolute)));
+  const folder = await loadDocs([`${opts.docsRoot}/**/*.md`], opts.cwd, opts.docsRoot);
+  const context = folder.filter((d) => !checked.has(resolve(d.absolute)));
+
+  // Two documents that need one output page: `chiltepin build` leaves the
+  // later one out, so `check` says so first. The whole docs folder decides
+  // who owns a path; only a checked file's finding is reported.
+  const absOf = new Map(folder.map((d) => [d.file, resolve(d.absolute)]));
+  diagnostics.push(...pageCollisions(folder).filter((c) => checked.has(absOf.get(c.file) ?? '')));
   const reported = new Set(parsed.map((p) => p.file));
   const resolved = resolveRefs([...parse(context), ...parsed]);
   diagnostics.push(...resolved.diagnostics.filter((d) => reported.has(d.file)));
@@ -173,6 +192,7 @@ export async function runCheck(opts: CheckOptions): Promise<CheckResult> {
   return {
     diagnostics: escalated,
     files: docs.map((d: DocFile) => d.file),
+    unmatched: matched.unmatched,
     sources,
     exitCode,
   };

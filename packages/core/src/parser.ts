@@ -124,7 +124,9 @@ export function parseDocument(markdown: string, slug: string): Document {
         : parsed.ok
           ? parsed.data
           : undefined;
-    const data = parsed.ok ? normalizeBlockData(r.kind, patched) : undefined;
+    // The parse also says how the body spelled its number and boolean
+    // scalars, so a string field keeps `01` and `3.10` as written.
+    const data = parsed.ok ? normalizeBlockData(r.kind, patched, parsed.sourceAt) : undefined;
 
     const seg = {
       kind: r.kind,

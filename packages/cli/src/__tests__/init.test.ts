@@ -9,7 +9,6 @@ import {
   runInit,
   skillDir,
   stitchSkill,
-  DERIVATIONS_NOTE,
   templatesDir,
   SKILL_REFERENCE_FILES,
 } from '../commands/init.js';
@@ -95,7 +94,7 @@ describe('the skill folder', () => {
     expect(existsSync(templatesDir())).toBe(true);
   });
 
-  it('stitchSkill() joins the hub and the references, without the derivations', async () => {
+  it('stitchSkill() joins the hub and every reference file: the single file is the whole skill', async () => {
     const md = await stitchSkill();
     expect(md.startsWith('---\nname: chiltepin')).toBe(true);
     expect(md).toContain('are included in full below — read them on demand');
@@ -104,11 +103,8 @@ describe('the skill folder', () => {
       const head = (await readFile(join(skillDir(), f), 'utf8')).split('\n')[0] ?? '';
       expect(md, `${f} should be stitched in`).toContain(head);
     }
-    // Worked derivations stay out of the single-file form, and the form says so.
-    const derivation = await readFile(join(skillDir(), 'reference/derivations/adr.md'), 'utf8');
-    const longest = derivation.split('\n').reduce((a, b) => (b.length > a.length ? b : a), '');
-    expect(md).not.toContain(longest);
-    expect(md.endsWith(DERIVATIONS_NOTE)).toBe(true);
-    expect(DERIVATIONS_NOTE).toContain('are repo-only');
+    // Nothing on disk is left out, so the form needs no "not in this file" note.
+    expect(md).not.toContain('Not in this file');
+    expect(md).not.toContain('repo-only');
   });
 });

@@ -160,4 +160,5 @@ export const blockRegistry: BlockRegistry = {
   threatmodel: { type: 'threatmodel', schema: blockSchemas.threatmodel },
   chevrons: { type: 'chevrons', schema: blockSchemas.chevrons },
   roadmap: { type: 'roadmap', schema: blockSchemas.roadmap },
+  exhibit: { type: 'exhibit', schema: blockSchemas.exhibit },
 };

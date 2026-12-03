@@ -8,6 +8,7 @@
 
 import type { BlockDataMap } from 'chiltepin-core';
 import { escapeHtml } from '../escape.js';
+import { gated, isBlockType } from '../gate.js';
 import { highlightCode } from '../highlight.js';
 import { bl, bp } from '../paths.js';
 // Same-package cycle: the registry imports this renderer, and we use the registry
@@ -39,8 +40,11 @@ type GalleryItem = GalleryData['items'][number];
 function renderNested(block: { readonly type: string }): string {
   const data: Record<string, unknown> = { ...block };
   delete data.type;
-  const fn = (htmlRenderers as unknown as Record<string, (d: unknown) => string>)[block.type];
-  return fn !== undefined ? fn(data) : '';
+  const type = block.type;
+  if (typeof type !== 'string' || !isBlockType(type)) return '';
+  const fn = (htmlRenderers as unknown as Record<string, (d: unknown) => string>)[type];
+  // A nested block passes the same gate a top-level block does (gate.ts).
+  return fn !== undefined ? gated(type, data, () => fn(data)) : '';
 }
 
 function renderCard(item: GalleryItem, i: number, cols: number): string {

@@ -13,6 +13,10 @@
  * the band's narrow (top) edge; every band takes the height its tallest text
  * needs. A label or desc too long for that is cut with "…" and kept whole in
  * the band's `<title>`.
+ *
+ * Phones: under 640px the SVG would shrink to its 0.62 floor and set the
+ * desc at 6px, so the frame also carries the levels as HTML bands (`.pyr-rows`)
+ * and the stylesheet shows those instead: the same ramp, full-size text.
  */
 
 import type { BlockDataMap } from 'chiltepin-core';
@@ -99,11 +103,22 @@ export function renderPyramid(data: PyramidData): string {
     .join('');
 
   const svg = `<svg viewBox="0 0 ${W} ${Math.max(H, 40)}" role="img"><title>Pyramid</title><g${bl('levels')}>${bands}</g></svg>`;
+  // On a phone the drawing would shrink its 10px desc to 6px; there the
+  // levels draw as HTML bands instead — the same ramp of widths and tints,
+  // with the text at full size and never cut (css.ts hides one or the other).
+  const rows = levels
+    .map((L, i) => {
+      const w = Math.round(58 + (42 * i) / Math.max(1, levels.length - 1));
+      const desc = L.desc !== undefined && L.desc !== '' ? `<span class="pyr-row-desc">${escapeHtml(L.desc)}</span>` : '';
+      return `<li class="pyr-row" style="--w:${levels.length > 1 ? w : 100}%;--mix:${pyramidMix(i, levels.length)}%"><span class="pyr-row-label">${escapeHtml(L.label)}</span>${desc}</li>`;
+    })
+    .join('');
   return diagramFrame(
     {
       tag: 'PYRAMID',
       ...(data.title !== undefined ? { title: data.title } : {}),
       ...(data.description !== undefined ? { desc: data.description } : {}),
+      ...(levels.length > 0 ? { footerHtml: `<ol class="pyr-rows">${rows}</ol>` } : {}),
     },
     svg,
   );

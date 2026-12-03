@@ -1,7 +1,8 @@
+import { parse } from 'node-html-parser';
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'chiltepin-core';
 import { safeColor, safeUrl } from '../sanitize.js';
-import { renderProse } from '../markdown.js';
+import { renderInlineMd, renderProse } from '../markdown.js';
 import { renderDocument } from '../document.js';
 import { renderStats } from '../blocks/stats.js';
 import { renderBlock } from '../blocks/blockGraph.js';
@@ -66,6 +67,91 @@ describe('markdown hardening (XSS)', () => {
     expect(a).not.toContain('javascript:');
     const b = renderProse('[x](data:text/html,<script>alert(1)</script>)');
     expect(b).not.toContain('data:text/html');
+  });
+});
+
+describe('safeUrl reads a scheme the way a browser does', () => {
+  it('rejects a scheme spelled with character references', () => {
+    expect(safeUrl('&#106;avascript:alert(1)')).toBe('#');
+    expect(safeUrl('&#x6A;avascript&colon;alert(1)')).toBe('#');
+    expect(safeUrl('&#106avascript:alert(1)')).toBe('#');
+    expect(safeUrl('java&Tab;script:alert(1)')).toBe('#');
+    expect(safeUrl('java&NewLine;script:alert(1)')).toBe('#');
+  });
+
+  it('rejects a scheme with a tab, a line break or a control character in it', () => {
+    expect(safeUrl('java\tscript:alert(1)')).toBe('#');
+    expect(safeUrl('java\nscript:alert(1)')).toBe('#');
+    expect(safeUrl('\u0001javascript:alert(1)')).toBe('#');
+    expect(safeUrl('jav\u0000ascript:alert(1)')).toBe('#');
+    expect(safeUrl(' \tdata:text/html,x')).toBe('#');
+  });
+
+  it('keeps a safe URL that only mentions a scheme word', () => {
+    expect(safeUrl('https://example.com/javascript:void')).toBe('https://example.com/javascript:void');
+    expect(safeUrl('/docs?q=a&b=data:x')).toBe('/docs?q=a&b=data:x');
+    expect(safeUrl('#data:1')).toBe('#data:1');
+  });
+});
+
+/** Every attribute name of every element in `html`, as an HTML parser reads them. */
+function attrNames(html: string): string[] {
+  return parse(html)
+    .querySelectorAll('*')
+    .flatMap((el) => Object.keys(el.attributes));
+}
+
+describe('link and image targets (XSS)', () => {
+  const BREAKOUTS = [
+    '[x](<foo" onmouseover="alert(1)>)',
+    '[x](foo"onmouseover="alert(1))',
+    '![alt](<x" onerror="alert(1)>)',
+    'https://a.b/"onmouseover="alert(1)',
+    'www.a.b/"onmouseover="alert(1)',
+    '[x]: <foo" onmouseover="alert(1)>\n\n[x]',
+    '## Head [l](<u" onmouseover="alert(1)>)',
+  ];
+
+  it('a quote in a target never opens a second attribute, in prose or an inline field', () => {
+    for (const md of BREAKOUTS) {
+      for (const html of [renderProse(md), renderInlineMd(md)]) {
+        const names = attrNames(html);
+        expect(names.filter((n) => !['href', 'src', 'alt', 'class', 'id', 'aria-label'].includes(n)), md).toEqual([]);
+      }
+    }
+    expect(renderProse('[x](<foo" onmouseover="alert(1)>)')).toContain('<a href="foo&quot; onmouseover=&quot;alert(1)">x</a>');
+    expect(renderInlineMd('![alt](<x" onerror="alert(1)>)')).toBe('<img src="x&quot; onerror=&quot;alert(1)" alt="alt">');
+  });
+
+  it('a scheme hidden by a character reference, a tab or a control character becomes #', () => {
+    for (const md of [
+      '[x](&#106;avascript:alert(1))',
+      '[x](&#x6A;avascript&colon;alert(1))',
+      '[x](java&#x09;script:alert(1))',
+      '[x](<java\tscript:alert(1)>)',
+      '[x](<\u0001javascript:alert(1)>)',
+      '![x](&#100;ata:text/html,x)',
+      '<javascript:alert(1)>',
+    ]) {
+      for (const html of [renderProse(md), renderInlineMd(md)]) {
+        expect(html, md).toMatch(/(href|src)="#"/);
+        expect(html.toLowerCase(), md).not.toMatch(/(href|src)="[^"]*script:/);
+        expect(html, md).not.toMatch(/(href|src)="[^"]*&#/);
+      }
+    }
+  });
+
+  it('writes one escaped ampersand, whatever the author typed', () => {
+    expect(renderInlineMd('[a](https://a.b?x=1&y=2)')).toBe('<a href="https://a.b?x=1&amp;y=2">a</a>');
+    expect(renderInlineMd('[a](https://a.b?x=1&amp;y=2)')).toBe('<a href="https://a.b?x=1&amp;y=2">a</a>');
+    expect(renderInlineMd('<https://a.b?x=1&y=2>')).toContain('href="https://a.b?x=1&amp;y=2"');
+    expect(renderInlineMd('https://a.b/?x=1&y=2')).toContain('href="https://a.b/?x=1&amp;y=2"');
+  });
+
+  it('leaves ordinary links and images as they were', () => {
+    expect(renderInlineMd('[docs](/guide/start#install)')).toBe('<a href="/guide/start#install">docs</a>');
+    expect(renderInlineMd('![logo](img/logo.png "The logo")')).toBe('<img src="img/logo.png" alt="logo" title="The logo">');
+    expect(renderInlineMd('<mailto:a@b.co>')).toContain('href="mailto:a@b.co"');
   });
 });
 

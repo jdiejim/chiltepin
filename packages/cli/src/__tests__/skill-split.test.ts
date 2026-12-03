@@ -117,26 +117,29 @@ describe('reference/blocks family files', () => {
     expect([...listed].sort()).toEqual([...familyFiles].sort());
   });
 
-  it('recipes.md and style-ste.md sit in the stitch list, in order', () => {
+  it('outline.md and style-ste.md sit in the stitch list, in order', () => {
     const lastFamily = Math.max(
       ...SKILL_REFERENCE_FILES.flatMap((f, i) => (f.includes('reference/blocks/') ? [i] : [])),
     );
-    expect(SKILL_REFERENCE_FILES[lastFamily + 1]).toBe('reference/recipes.md');
+    expect(SKILL_REFERENCE_FILES[lastFamily + 1]).toBe('reference/outline.md');
     const idx = (f: string): number => SKILL_REFERENCE_FILES.indexOf(`reference/${f}`);
     expect(idx('style-ste.md')).toBeGreaterThan(idx('intake.md'));
     expect(idx('style-ste.md')).toBe(idx('organizing.md') + 1);
   });
 
-  it('worked derivations carry reasoning only — no typed block to copy', () => {
-    // The derivations replaced ten finished YAML documents that agents filled
-    // in as templates. A fenced block here would bring that failure back.
-    const dir = join(SKILL_DIR, 'reference/derivations');
-    const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
-    expect(files.length).toBeGreaterThanOrEqual(10);
-    for (const f of files) {
-      const md = readFileSync(join(dir, f), 'utf8');
-      expect(md, `${f} holds a fenced block`).not.toMatch(/^\s*(```|~~~)/m);
-    }
+  it('the stitch list is every reference file on disk — nothing is repo-only', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory()
+          ? walk(join(dir, e.name))
+          : e.name.endsWith('.md')
+            ? [join(dir, e.name)]
+            : [],
+      );
+    const onDisk = walk(join(SKILL_DIR, 'reference')).map((f) =>
+      f.slice(SKILL_DIR.length + 1).split(/[\\/]/).join('/'),
+    );
+    expect([...onDisk].sort()).toEqual([...SKILL_REFERENCE_FILES].sort());
   });
 
   it('every listed reference file exists', () => {

@@ -12,13 +12,19 @@
  *   and the renderer's effective grid ({@link MenuCtx});
  * - every item's `op()` yields ops that are HOMOGENEOUS — all `set`s (one
  *   `commitPaths`, one undo step) or exactly one `remove` (one `deletePath`)
- *   — so the DOM glue never has to compose two commits.
+ *   — so the DOM glue never has to compose two commits;
+ * - {@link deleteOpsFor} is the ONE delete rule: the menu's `Delete …` items,
+ *   Backspace, the hover ×, the micro-editor's remove button and a pen
+ *   scribble all commit what it returns, so a delete takes its dependents
+ *   (a node's edges, an actor's messages, a column's cells) and is refused
+ *   below the list's schema minimum from every entry point alike.
  *
  * No React, no DOM. The glue (positioning, keyboard, connect mode, the
  * micro-editor hand-off) lives in `ContextMenu.tsx` / `DirectLayer.tsx`.
  */
 
-import { SEQUENCE_FRAME_KINDS } from 'chiltepin-core';
+import { BLOCK_TYPE_SET, describeBlockSchema, SEQUENCE_FRAME_KINDS, type BlockType } from 'chiltepin-core';
+import { alignedCellFor, columnIndexFromPath, deleteColumnSets } from './columnOps.js';
 import {
   edgeIndexFromPath,
   newNodeAtOps,
@@ -28,10 +34,17 @@ import {
   type ConnectKind,
   type ConnectSpec,
 } from './connect.js';
-import { applyReorder, REORDER_LISTS, type Placement } from './drag.js';
+import { applyReorder, cellTaken, REORDER_LISTS, type Placement } from './drag.js';
 import { isSequenceMessage } from './duals.js';
 import { groupIndexFromPath, groupOps, groupRangeAt, type CellRange } from './groupMarquee.js';
-import type { PathSeg } from './paths.js';
+import {
+  humanizeFieldName,
+  parseBlockPath,
+  resolveFieldAt,
+  singularize,
+  valueAt,
+  type PathSeg,
+} from './paths.js';
 import { blankListItem, withUniqueId } from './seedItem.js';
 
 /* ─── ops ─────────────────────────────────────────────────────────────────── */
@@ -214,9 +227,8 @@ function occupancy(ctx: MenuCtx, spec: ConnectSpec): Array<Placement & { w: numb
   });
 }
 
-function isOccupied(cells: ReadonlyArray<Placement & { w: number }>, col: number, row: number): boolean {
-  return cells.some((c) => c.row === row && col >= c.col && col < c.col + c.w);
-}
+/** One occupancy rule for the whole layer — see `cellTaken` in `drag.ts`. */
+const isOccupied = cellTaken;
 
 /**
  * The nearest free cell from node `index` in `dir`: the first empty cell
@@ -455,41 +467,8 @@ function nodeMenu(index: number, ctx: MenuCtx, spec: ConnectSpec): MenuItem[] {
 
   items.push(SEP);
   items.push({ label: 'Rename', shortcut: '⏎', action: { type: 'edit', path: nodePath, field: spec.labelField } });
-  items.push({
-    label: 'Delete node',
-    shortcut: '⌫',
-    danger: true,
-    fades: [nodePath, ...edgesTouching(ctx, spec, id).map((ei) => `${spec.edgesField}.${ei}`)],
-    op: () => deleteNodeOps(ctx, spec, index, id),
-  });
+  items.push(deleteItem('Delete node', ctx, nodePath));
   return items;
-}
-
-/** Indices of the edges that start or end at node `id`. */
-function edgesTouching(ctx: MenuCtx, spec: ConnectSpec, id: string): number[] {
-  const out: number[] = [];
-  records(ctx.data, spec.edgesField).forEach((e, i) => {
-    if (e['from'] === id || e['to'] === id) out.push(i);
-  });
-  return out;
-}
-
-/**
- * Node `index` and every edge touching it. A leaf node — nothing points at it
- * — is ONE targeted remove, so the diff is the node's own lines and nothing
- * else. With edges to drop the op must stay homogeneous (a remove plus a set
- * is two commits), so both lists are rewritten as sets; core's terse-aware
- * write keeps the surviving lines byte-identical.
- */
-function deleteNodeOps(ctx: MenuCtx, spec: ConnectSpec, index: number, id: string): Op[] {
-  const nodes = listOf(ctx.data, spec.nodesField);
-  const edges = records(ctx.data, spec.edgesField);
-  const touched = edges.filter((e) => e['from'] === id || e['to'] === id);
-  if (touched.length === 0) return [{ path: [spec.nodesField, index], remove: true }];
-  return [
-    { path: [spec.nodesField], value: nodes.filter((_, i) => i !== index) },
-    { path: [spec.edgesField], value: edges.filter((e) => e['from'] !== id && e['to'] !== id) },
-  ];
 }
 
 /**
@@ -610,11 +589,24 @@ function edgeMenu(index: number, ctx: MenuCtx, spec: ConnectSpec): MenuItem[] {
     const dflt = spec.edgeKinds.includes('solid') ? 'solid' : spec.edgeKinds.includes('sync') ? 'sync' : null;
     items.push({
       label: 'Kind',
-      children: spec.edgeKinds.map((k) => ({
-        label: titleCase(k),
-        checked: cur === k || (cur === null && k === dflt),
-        op: (): Op[] => [{ path: [spec.edgesField, index], value: withKey(edge, 'kind', k === dflt ? undefined : k) }],
-      })),
+      children: [
+        // An enum with no named default (`flow`: error | dashed) needs a way
+        // BACK to the plain edge: `Default` drops the key.
+        ...(dflt === null
+          ? [
+              {
+                label: 'Default',
+                checked: cur === null,
+                op: (): Op[] => [{ path: [spec.edgesField, index], value: withKey(edge, 'kind', undefined) }],
+              },
+            ]
+          : []),
+        ...spec.edgeKinds.map((k) => ({
+          label: titleCase(k),
+          checked: cur === k || (cur === null && k === dflt),
+          op: (): Op[] => [{ path: [spec.edgesField, index], value: withKey(edge, 'kind', k === dflt ? undefined : k) }],
+        })),
+      ],
     });
   } else if (ctx.kind === 'graph') {
     const cur = edge['dir'] === 'undirected' ? 'undirected' : 'directed';
@@ -646,17 +638,30 @@ function edgeMenu(index: number, ctx: MenuCtx, spec: ConnectSpec): MenuItem[] {
   items.push({
     label: 'Reverse',
     disabled: edge['from'] === edge['to'],
-    op: () => [{ path: [spec.edgesField, index], value: { ...edge, from: edge['to'], to: edge['from'] } }],
+    op: () => [{ path: [spec.edgesField, index], value: reversedEdge(edge, spec) }],
   });
   items.push(SEP);
-  items.push({
-    label: 'Delete edge',
-    shortcut: '⌫',
-    danger: true,
-    fades: [edgePath],
-    op: () => [{ path: [spec.edgesField, index], remove: true }],
-  });
+  items.push(deleteItem('Delete edge', ctx, edgePath));
   return items;
+}
+
+/** A cardinality read from the other end: one-to-many is many-to-one. */
+const REVERSED_CARD: Readonly<Record<string, string>> = { '1:N': 'N:1', 'N:1': '1:N' };
+
+/**
+ * `edge` with its ends swapped. An ERD relation's cardinality is written
+ * FROM → TO, so it turns with the ends (`users 1:N orders` reversed is
+ * `orders N:1 users` — the same fact); a symmetric one (`1:1`, `N:M`) and
+ * `0..1` (which has no reversed spelling) stay as written.
+ */
+function reversedEdge(edge: Record<string, unknown>, spec: ConnectSpec): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...edge, from: edge['to'], to: edge['from'] };
+  const field = spec.edgeChoiceField;
+  const card = field !== undefined ? edge[field] : undefined;
+  if (field !== undefined && typeof card === 'string' && REVERSED_CARD[card] !== undefined) {
+    out[field] = REVERSED_CARD[card];
+  }
+  return out;
 }
 
 /* ---- grid family: group / cell / background ---- */
@@ -668,13 +673,7 @@ function groupMenu(index: number, ctx: MenuCtx): MenuItem[] {
   return [
     { label: 'Rename', shortcut: '⏎', action: { type: 'edit', path, field: 'label' } },
     SEP,
-    {
-      label: 'Delete group',
-      shortcut: '⌫',
-      danger: true,
-      fades: [path],
-      op: () => [{ path: ['groups', index], remove: true }],
-    },
+    deleteItem('Delete group', ctx, path),
   ];
 }
 
@@ -697,7 +696,10 @@ function insertNodeItem(label: string, cell: Placement, ctx: MenuCtx, spec: Conn
 function cellMenu(cell: { col: number; row: number }, ctx: MenuCtx, spec: ConnectSpec): MenuItem[] {
   const items: MenuItem[] = [];
   const ins = insertNodeItem('Insert node here', { col: cell.col, row: cell.row }, ctx, spec);
-  if (ins !== null) items.push(ins);
+  // The pointer can sit in the gutter of a cell a node already holds; "here"
+  // would then stack a second node on it. The item says so by being disabled.
+  const taken = isOccupied(occupancy(ctx, spec), cell.col, cell.row);
+  if (ins !== null) items.push(taken ? { label: ins.label, disabled: true } : ins);
   if (spec.groups) {
     const count = listOf(ctx.data, 'groups').length;
     items.push({
@@ -747,33 +749,9 @@ function sequenceMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
       },
       SEP,
       { label: 'Rename', shortcut: '⏎', action: { type: 'edit', path, field: 'name' } },
-      {
-        label: 'Delete actor',
-        shortcut: '⌫',
-        danger: true,
-        fades: [
-          path,
-          ...messages.flatMap((m, i) => {
-            const r = asRecord(m);
-            return r !== null && (r['from'] === id || r['to'] === id) ? [`messages.${i}`] : [];
-          }),
-        ],
-        // An actor no message mentions is one targeted remove; otherwise the
-        // messages must be filtered too, and one op can carry only one remove.
-        op: (): Op[] => {
-          const kept = messages.filter((m) => {
-            const r = asRecord(m);
-            return r === null || (r['from'] !== id && r['to'] !== id);
-          });
-          if (kept.length === messages.length) {
-            return [{ path: ['actors', target.index], remove: true }];
-          }
-          return [
-            { path: ['actors'], value: actors.filter((_, i) => i !== target.index) },
-            { path: ['messages'], value: kept },
-          ];
-        },
-      },
+      // An actor no message mentions is one targeted remove; otherwise its
+      // messages go with it (see `deleteNodePlan`).
+      deleteItem('Delete actor', ctx, path),
     ];
   }
   if (target.type === 'message') {
@@ -784,13 +762,7 @@ function sequenceMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
       // A frame marker (`{frame}` / `{else}` / `{end}`): only removal.
       return [
         ...('frame' in item ? [{ label: 'Edit label', shortcut: '⏎', action: { type: 'edit', path, field: 'label' } as MenuAction }] : []),
-        {
-          label: 'Delete marker',
-          shortcut: '⌫',
-          danger: true,
-          fades: [path],
-          op: (): Op[] => [{ path: ['messages', target.index], remove: true }],
-        },
+        deleteItem('Delete marker', ctx, path),
       ];
     }
     const cur = typeof item['kind'] === 'string' ? (item['kind'] as string) : 'sync';
@@ -831,13 +803,7 @@ function sequenceMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
         op: () => [{ path: ['messages', target.index], value: withKey(item, 'deactivate', item['deactivate'] === true ? undefined : true) }],
       },
       SEP,
-      {
-        label: 'Delete',
-        shortcut: '⌫',
-        danger: true,
-        fades: [path],
-        op: () => [{ path: ['messages', target.index], remove: true }],
-      },
+      deleteItem('Delete', ctx, path),
     ];
   }
   // Background.
@@ -896,10 +862,8 @@ function erdMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
   if (target.type === 'entity') {
     const ent = entities[target.index];
     if (ent === undefined) return [];
-    const name = typeof ent['name'] === 'string' ? (ent['name'] as string) : '';
     const cols = listOf(ent, 'columns');
     const path = `entities.${target.index}`;
-    const relations = records(ctx.data, 'relations');
     return [
       {
         label: 'Add column',
@@ -909,26 +873,8 @@ function erdMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
       { label: 'Add relation to…', action: { type: 'connect', fromIndex: target.index } },
       SEP,
       { label: 'Rename', shortcut: '⏎', action: { type: 'edit', path, field: 'name' } },
-      {
-        label: 'Delete entity',
-        shortcut: '⌫',
-        danger: true,
-        fades: [
-          path,
-          ...relations.flatMap((r, i) => (r['from'] === name || r['to'] === name ? [`relations.${i}`] : [])),
-        ],
-        // Same rule as a node: no relation touches it → one targeted remove.
-        op: (): Op[] => {
-          const kept = relations.filter((r) => r['from'] !== name && r['to'] !== name);
-          if (kept.length === relations.length) {
-            return [{ path: ['entities', target.index], remove: true }];
-          }
-          return [
-            { path: ['entities'], value: entities.filter((_, i) => i !== target.index) },
-            { path: ['relations'], value: kept },
-          ];
-        },
-      },
+      // Same rule as a node: no relation touches it → one targeted remove.
+      deleteItem('Delete entity', ctx, path),
     ];
   }
   if (target.type === 'column') {
@@ -944,13 +890,7 @@ function erdMenu(target: MenuTarget, ctx: MenuCtx): MenuItem[] {
       })),
       SEP,
       { label: 'Rename', shortcut: '⏎', action: { type: 'edit', path: base.join('.'), field: 'name' } },
-      {
-        label: 'Delete column',
-        shortcut: '⌫',
-        danger: true,
-        fades: [base.join('.')],
-        op: () => [{ path: [...base], remove: true }],
-      },
+      deleteItem('Delete column', ctx, base.join('.')),
     ];
   }
   if (target.type === 'edge') return edgeMenu(target.index, ctx, spec);
@@ -1085,14 +1025,7 @@ function listMenu(target: MenuTarget, ctx: MenuCtx, field: string): MenuItem[] {
       then: { select: `${field}.${i + 1}`, edit: shape.field },
     },
     SEP,
-    {
-      label: 'Delete',
-      shortcut: '⌫',
-      danger: true,
-      disabled: n <= shape.min,
-      fades: [`${field}.${i}`],
-      op: (): Op[] => listDeleteOps(ctx, field, items, i),
-    },
+    deleteItem('Delete', ctx, `${field}.${i}`),
   ];
 }
 
@@ -1126,26 +1059,6 @@ function listBackgroundMenu(
 function reorderOps(field: string, items: readonly unknown[], from: number, gap: number): Op[] {
   const next = applyReorder(items, from, gap);
   return next === null ? [] : [{ path: [field], value: next }];
-}
-
-/**
- * Removing one item is a single `remove` — the raw YAML around it keeps its
- * formatting. One exception: a saga step named by the block's `failAt` would
- * leave that key dangling (the schema rejects it), so that case rewrites the
- * body without the key, as one set.
- */
-function listDeleteOps(
-  ctx: MenuCtx,
-  field: string,
-  items: readonly unknown[],
-  i: number,
-): Op[] {
-  const data = asRecord(ctx.data);
-  if (ctx.kind === 'saga' && data !== null && data['failAt'] === asRecord(items[i])?.['id']) {
-    const rest = withKey(data, 'failAt', undefined);
-    return [{ path: [], value: { ...rest, [field]: items.filter((_, k) => k !== i) } }];
-  }
-  return [{ path: [field, i], remove: true }];
 }
 
 /** The per-kind choices above the generic block (empty for most kinds). */
@@ -1245,6 +1158,218 @@ function trendItem(i: number, stat: Record<string, unknown>, field: string): Men
       },
     ],
   };
+}
+
+/* ─── one delete rule, one add rule ───────────────────────────────────────── */
+
+/**
+ * What deleting one array item commits — or why the delete is refused. The
+ * ops are HOMOGENEOUS (all sets, or exactly one remove); `fades` names every
+ * part that vanishes (the item and its dependents) so the layer fades them
+ * out first.
+ */
+export type DeletePlan =
+  | { readonly ops: Op[]; readonly fades: readonly string[]; readonly refused?: undefined }
+  | { readonly refused: string; readonly ops?: undefined; readonly fades?: undefined };
+
+/** How many items a list may hold, and what one item is called. */
+interface ListBounds {
+  /** The schema's `.min(n)` (0 when the list has none). */
+  readonly min: number;
+  /** The most items the list takes, or null when it has no cap. */
+  readonly max: number | null;
+  /** True when the list field itself may be absent from the block. */
+  readonly optional: boolean;
+  /** One item, in words ("takeaway", "key result"). */
+  readonly noun: string;
+  /** Several items, in words. */
+  readonly plural: string;
+}
+
+/**
+ * The item-count bounds of the list at `listPath`. The minimum is the schema's
+ * own `.min(n)` (read through `describeBlockSchema`, so it holds for every
+ * list of every block); the maximum comes from {@link LIST_SHAPES} — the
+ * introspected schema does not carry one.
+ */
+export function listBounds(kind: string, listPath: ReadonlyArray<PathSeg>): ListBounds {
+  const last = [...listPath].reverse().find((s): s is string => typeof s === 'string') ?? 'item';
+  const shape = listPath.length === 1 && REORDER_LISTS[kind] === listPath[0] ? LIST_SHAPES[kind] : undefined;
+  const plural = humanizeFieldName(last).toLowerCase();
+  let min = shape?.min ?? 0;
+  let optional = false;
+  if (BLOCK_TYPE_SET.has(kind)) {
+    const node = resolveFieldAt(describeBlockSchema(kind as BlockType), listPath);
+    if (node !== null && node.kind === 'array') {
+      min = Math.max(min, node.min ?? 0);
+      optional = node.optional;
+    }
+  }
+  return {
+    min,
+    max: shape?.max ?? null,
+    optional,
+    noun: shape?.noun ?? singularize(plural),
+    plural: shape !== undefined ? `${shape.noun}s` : plural,
+  };
+}
+
+/**
+ * The ONE delete rule. `path` is the dot-joined path of an array ITEM (what
+ * `deletablePathFor` yields); the plan is what every entry point commits:
+ *
+ * - a column header (table / statustable / matrix / journey / heatmap /
+ *   storymap) → the header AND that cell in every aligned row; refused at the
+ *   last column;
+ * - an item other parts name by id (a flow node, a state, a swimlane step, a
+ *   cluster service, a sequence actor, an ERD entity, a use case or its
+ *   actor, a package, a saga step) → the item AND everything that names it:
+ *   its edges / transitions / links / messages / relations, and a top-level
+ *   key that points at it (`failAt`, `focus`) — see {@link referencesTo};
+ * - anything else → one targeted remove.
+ *
+ * A delete that would leave the list below its schema minimum is REFUSED
+ * (the block would stop validating) — except the last item of an OPTIONAL
+ * list, which removes the list's key instead. Null when `path` names no
+ * deletable item: not an array item, or one cell of a column-aligned row
+ * (removing it would shift the rest of the row under the wrong headers).
+ */
+export function deleteOpsFor(kind: string, data: unknown, path: string): DeletePlan | null {
+  const segs = parseBlockPath(path);
+  const index = segs[segs.length - 1];
+  if (typeof index !== 'number') return null;
+  const listSegs = segs.slice(0, -1);
+  const list = valueAt(data, listSegs);
+  if (!Array.isArray(list) || index >= list.length) return null;
+  if (alignedCellFor(kind, path) !== null) return null;
+
+  const column = columnIndexFromPath(kind, path);
+  if (column !== null) {
+    const sets = deleteColumnSets(kind, data, column);
+    return sets === null ? { refused: 'Keep at least one column' } : { ops: sets, fades: [path] };
+  }
+
+  const bounds = listBounds(kind, listSegs);
+  if (list.length - 1 < bounds.min) {
+    if (bounds.optional && list.length === 1) {
+      // The last item of an optional list: an empty list would fail the
+      // schema's minimum, an absent one does not.
+      return { ops: [{ path: listSegs, remove: true }], fades: [path] };
+    }
+    return {
+      refused:
+        bounds.min === 1 ? `Keep at least one ${bounds.noun}` : `Keep at least ${bounds.min} ${bounds.plural}`,
+    };
+  }
+
+  const refs = listSegs.length === 1 && typeof listSegs[0] === 'string' ? referencesTo(kind, listSegs[0]) : null;
+  if (refs !== null) return deleteReferencedPlan(data, refs, index);
+  return { ops: [{ path: segs, remove: true }], fades: [path] };
+}
+
+/** What else in a block names an item of one of its lists by id. */
+interface References {
+  /** The list the item sits in. */
+  readonly list: string;
+  /** The item field other parts name it by (`id`; `name` for ERD entities). */
+  readonly idField: string;
+  /** Lists whose items point at it through `from` / `to`. */
+  readonly edges: readonly string[];
+  /** A top-level key that holds one item's id (`failAt`, `focus`), if any. */
+  readonly key: string | null;
+}
+
+/**
+ * In-block references the connect spec table does not describe: the lists
+ * that hold ids, the `from`/`to` lists that name them, and a top-level key
+ * that names one item. The schemas validate each of these, so a delete that
+ * left one dangling would break the block.
+ */
+const REFERENCE_LISTS: Readonly<
+  Record<string, ReadonlyArray<{ readonly lists: readonly string[]; readonly edges: readonly string[]; readonly key?: string }>>
+> = {
+  saga: [{ lists: ['steps'], edges: [], key: 'failAt' }],
+  usecase: [
+    { lists: ['actors'], edges: ['links', 'relations'] },
+    { lists: ['cases'], edges: ['links', 'relations'], key: 'focus' },
+  ],
+  pkg: [{ lists: ['packages'], edges: ['deps'] }],
+  threatmodel: [{ lists: ['nodes'], edges: ['edges'] }],
+};
+
+/** The references to items of `list` in a `kind` block, or null when nothing names them. */
+function referencesTo(kind: string, list: string): References | null {
+  const spec = specFor(kind);
+  if (spec !== null && spec.nodesField === list) {
+    return { list, idField: spec.idField, edges: [spec.edgesField], key: null };
+  }
+  const extra = REFERENCE_LISTS[kind]?.find((r) => r.lists.includes(list));
+  return extra === undefined ? null : { list, idField: 'id', edges: extra.edges, key: extra.key ?? null };
+}
+
+/**
+ * Item `index` of a referenced list and everything that names it: a flow node
+ * and its `edges`, a state and its `transitions`, a sequence actor and its
+ * `messages`, an ERD entity and its `relations`, a use case and its links,
+ * a saga step and the `failAt` that points at it.
+ *
+ * An item nothing names is ONE targeted remove, so the diff is its own lines
+ * and nothing else. With dependents to drop the op must stay homogeneous (a
+ * remove plus a set is two commits), so each touched list is rewritten as a
+ * set — core's write keeps the surviving lines byte-identical. A dangling
+ * top-level KEY has no set form, so that case is one whole-body set without
+ * the key.
+ */
+function deleteReferencedPlan(data: unknown, refs: References, index: number): DeletePlan {
+  const items = listOf(data, refs.list);
+  const id = asRecord(items[index])?.[refs.idField];
+  const touches = (e: unknown): boolean => {
+    const r = asRecord(e);
+    return typeof id === 'string' && r !== null && (r['from'] === id || r['to'] === id);
+  };
+  const itemPath = `${refs.list}.${index}`;
+  const fades = [itemPath];
+  const sets: Array<{ path: PathSeg[]; value: unknown }> = [];
+  for (const field of refs.edges) {
+    const edges = listOf(data, field);
+    const touched = edges.flatMap((e, i) => (touches(e) ? [i] : []));
+    if (touched.length === 0) continue;
+    fades.push(...touched.map((i) => `${field}.${i}`));
+    sets.push({ path: [field], value: edges.filter((e) => !touches(e)) });
+  }
+  const body = asRecord(data);
+  const dangling = refs.key !== null && typeof id === 'string' && body?.[refs.key] === id ? refs.key : null;
+  if (sets.length === 0 && dangling === null) {
+    return { ops: [{ path: [refs.list, index], remove: true }], fades };
+  }
+  sets.unshift({ path: [refs.list], value: items.filter((_, i) => i !== index) });
+  if (dangling === null || body === null) return { ops: sets, fades };
+  const rest = withKey(body, dangling, undefined);
+  for (const set of sets) rest[set.path[0] as string] = set.value;
+  return { ops: [{ path: [], value: rest }], fades };
+}
+
+/**
+ * Why one more item may NOT be added to the list at `listPath` (dot-joined),
+ * or null when it may: the list is at its maximum. The `+ Add` chips and the
+ * menu's inserts ask the same question.
+ */
+export function addRefusalFor(kind: string, data: unknown, listPath: string): string | null {
+  const segs = parseBlockPath(listPath);
+  const list = valueAt(data, segs);
+  const bounds = listBounds(kind, segs);
+  if (bounds.max === null || !Array.isArray(list) || list.length < bounds.max) return null;
+  return `At most ${bounds.max} ${bounds.plural} fit here`;
+}
+
+/** The `Delete …` menu item for `path` — built from {@link deleteOpsFor}. */
+function deleteItem(label: string, ctx: MenuCtx, path: string): MenuItem {
+  const plan = deleteOpsFor(ctx.kind, ctx.data, path);
+  if (plan === null || plan.refused !== undefined) {
+    return { label, shortcut: '⌫', danger: true, disabled: true, op: () => [] };
+  }
+  const ops = plan.ops;
+  return { label, shortcut: '⌫', danger: true, fades: plan.fades, op: () => ops };
 }
 
 /* ─── tree helpers (used by the glue and the tests) ───────────────────────── */

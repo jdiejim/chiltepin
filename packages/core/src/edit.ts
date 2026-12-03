@@ -25,6 +25,7 @@ import {
 } from 'yaml';
 import type { BlockType, Document, Segment, TypedSegment } from './types.js';
 import { parseDocument } from './parser.js';
+import { KEEP_SPELLING, scalarSourceOf } from './yaml.js';
 import {
   canonicalTerseItem,
   contractTerseValue,
@@ -40,7 +41,10 @@ const CLOSE_FENCE_RE = /^```\s*$/;
 
 /** Normalises line endings the same way `splitMarkdown` does. */
 function normalize(source: string): string {
-  return source.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  // A leading byte order mark goes too: the splitter reads past it, so an
+  // insert or a move to the top would otherwise push it into the file, where
+  // it hides the fence it lands in front of.
+  return source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
 /** The 1-based inclusive line range a segment occupies in the source. */
@@ -321,7 +325,8 @@ export function removeSegment(source: string, doc: Document, segIndex: number): 
  *
  * - `to < from` → the segment's new index is `to`;
  * - `to > from` → the segment's new index is `to - 1` (everything between
- *   shifted left by the removal);
+ *   shifted left by the removal) — one less when the segment sat between two
+ *   prose runs, because they merge into one segment once it is gone;
  * - `to === from` and `to === from + 1` are no-ops (the segment would land
  *   back where it started) — the normalised source is returned unchanged.
  *
@@ -351,7 +356,12 @@ export function moveSegment(source: string, doc: Document, from: number, to: num
 
   const removed = removeSegment(normalised, doc, from);
   const removedDoc = parseDocument(removed, doc.slug);
-  const insertAt = to < from ? to : to - 1;
+  // A move down counts the insert position from the END. Removing a block
+  // from between two prose runs merges them, so `removedDoc` can hold one
+  // segment fewer than `doc.segments.length - 1`; the segments below gap `to`
+  // are the ones the removal never touches.
+  const insertAt =
+    to < from ? to : removedDoc.segments.length - (doc.segments.length - to);
   return insertLines(removed, removedDoc, insertAt, segLines);
 }
 
@@ -371,7 +381,9 @@ export function serializeBlockData(data: unknown): string {
 
 /** Parses a YAML body for a targeted edit, throwing on unparsable input. */
 function parseYamlForEdit(raw: string): ReturnType<typeof yamlParseDocument> {
-  const doc = yamlParseDocument(raw);
+  // An untouched number keeps its spelling when the body is written back
+  // (`id: 01` stays `01`): a string field now reads that spelling.
+  const doc = yamlParseDocument(raw, KEEP_SPELLING);
   const err = doc.errors[0];
   if (err !== undefined) {
     // A caller editing paths in a body it never checked parses is a programmer
@@ -397,7 +409,7 @@ function nodeAt(doc: YamlDoc, path: ReadonlyArray<string | number>): unknown {
 function isTerseNode(kind: BlockType, path: ReadonlyArray<string | number>, node: unknown): boolean {
   if (!isNode(node)) return false;
   const raw = node.toJSON();
-  return !deepEqualData(raw, canonicalTerseItem(kind, path, raw));
+  return !deepEqualData(raw, canonicalTerseItem(kind, path, raw, scalarSourceOf(node)));
 }
 
 /** A terse item as a node: the sugar spelling the surrounding lines use. */
@@ -429,7 +441,9 @@ function terseItemNodes(
   orig: unknown,
 ): YamlNode[] {
   const origItems: unknown[] = isSeq(orig) ? [...(orig.items as unknown[])] : [];
-  const canon = origItems.map((n) => canonicalTerseItem(kind, path, isNode(n) ? n.toJSON() : n));
+  const canon = origItems.map((n) =>
+    isNode(n) ? canonicalTerseItem(kind, path, n.toJSON(), scalarSourceOf(n)) : canonicalTerseItem(kind, path, n),
+  );
   const terseHere = origItems.length === 0 || origItems.some((n) => isTerseNode(kind, path, n));
   const used = new Set<number>();
   return value.map((v, i) => {
@@ -478,9 +492,39 @@ function preservingValue(
       }
       return items;
     }
-    // A list with no terse grammar: recurse so nested terse lists still
-    // contract. Indices shift under a splice, so no node is reused by index.
-    return value.map((v, i) => preservingValue(doc, kind, [...path, i], v, undefined));
+    // A list with no terse grammar. An item whose value is unchanged keeps the
+    // AUTHOR'S OWN node — source text, comment and flow style — so a reorder
+    // or a splice rewrites only the lines it must. A changed or new item
+    // recurses (nested terse lists still contract); indices shift under a
+    // splice, so such an item takes no node by index.
+    const fresh = (v: unknown, i: number): unknown => preservingValue(doc, kind, [...path, i], v, undefined);
+    if (!isSeq(orig)) return value.map(fresh);
+    const origItems: unknown[] = [...(orig.items as unknown[])];
+    const unresolved = Symbol('unresolved');
+    const canon = origItems.map((n): unknown => {
+      try {
+        return isNode(n)
+          ? canonicalTerseItem(kind, path, n.toJSON(), scalarSourceOf(n))
+          : canonicalTerseItem(kind, path, n);
+      } catch {
+        return unresolved; // e.g. an alias: equal to no value
+      }
+    });
+    const used = new Set<number>();
+    const items = value.map((v, i): unknown => {
+      // Prefer the item that sat at this index (a reorder then keeps every node).
+      let j = !used.has(i) && i < canon.length && deepEqualData(canon[i], v) ? i : -1;
+      if (j < 0) j = canon.findIndex((c, k) => !used.has(k) && deepEqualData(c, v));
+      if (j < 0) return fresh(v, i);
+      used.add(j);
+      return origItems[j];
+    });
+    // Nothing kept: this is a new list, not an edit of the old one. Write it
+    // fresh, so an empty `[]` placeholder does not force one long flow line.
+    if (used.size === 0) return items;
+    // Keep the sequence's own style (flow vs block) and comments.
+    orig.items = items.map((it) => (isNode(it) ? it : (doc.createNode(it) as YamlNode)));
+    return orig;
   }
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -545,7 +589,7 @@ export function contractTerseAt(
   const doc = parseYamlForEdit(raw);
   const node = nodeAt(doc, path);
   if (!isNode(node)) return raw;
-  const canon = canonicalTerseItem(kind, list, node.toJSON());
+  const canon = canonicalTerseItem(kind, list, node.toJSON(), scalarSourceOf(node));
   if (contractTerseValue(kind, list, canon) === undefined) return raw;
   doc.setIn(path, terseNode(doc, kind, list, canon));
   return yamlDocToRaw(doc);
@@ -554,7 +598,10 @@ export function contractTerseAt(
 /**
  * Deletes the node at `path` inside a YAML block body, preserving the rest of
  * the body's formatting and comments. Deleting a path that does not exist is a
- * no-op (the body is reserialised either way).
+ * no-op: the body comes back as given, byte for byte. That holds for a missing
+ * last key, for a step on the way that is missing or is a scalar
+ * (`['endpoint', 'status']` in a body with no `endpoint`), and for an empty
+ * body.
  *
  * @param raw - The block body (between the fences; must parse as YAML).
  * @param path - Object keys and array indices, e.g. `['messages', 2]`.
@@ -562,6 +609,9 @@ export function contractTerseAt(
  */
 export function deleteYamlPath(raw: string, path: ReadonlyArray<string | number>): string {
   const doc = parseYamlForEdit(raw);
+  // `deleteIn` throws when a step of the path is not a collection; `hasIn`
+  // answers the same walk with `false`.
+  if (!doc.hasIn(path)) return raw;
   doc.deleteIn(path);
   return yamlDocToRaw(doc);
 }

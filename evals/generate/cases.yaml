@@ -400,3 +400,60 @@
   expected: [flow, block]
   acceptable: [swimlane, sequence]
   wrong: [agentloop, table, steps]
+
+- id: exhibit-platform-slide
+  family: narrative
+  request: "One slide for the steering group: our support assistant does five things for agents (explain a ticket, draft a reply, summarize a thread, flag churn risk, build the weekly report), and four controls keep it safe (read-only tools, every number traced to a query, drafts wait for a person, a per-request budget). The harness delivers all four for every team. Make it look like a consulting slide, not a table."
+  expected: [exhibit]
+  acceptable: [drivers, options]
+  wrong: [table, list, callout]
+  facts: [explain, draft, summar, churn, weekly report|report, read-only|read only, traced|query, person|approv, budget, harness]
+
+- id: rollout-schedule-slide
+  family: charts
+  request: "One slide for the steering group: the shared returns service is built in weeks 1 to 5, then the north and south warehouses add their own rules and cut over, and the west warehouse waits until after the quarter-close freeze in week 9. The north site goes live on March 9, and we are in week 2 now."
+  expected: [gantt]
+  acceptable: [roadmap, exhibit]
+  wrong: [timeline, table, kanban]
+  facts: [north, south, west, freeze, march 9|mar 9, returns]
+
+- id: annotated-screen-slide
+  family: narrative
+  request: "Here is a screenshot of the returns console (docs/assets/console.png). Make one slide that points at the four parts a grader uses: the queue, the item photo, the grade picker, and the refund button, with one line on what each does."
+  expected: [figure]
+  acceptable: [exhibit]
+  wrong: [wireframe, list, table]
+  facts: [queue, photo, grade, refund]
+
+# ── Prompt-first cases (2026-12-02) ─────────────────────────────────────────
+# The skill builds the outline from the request, never from a kind of
+# document. These three test that rule directly. Beside the usual scores,
+# read each doc for: (1) the sections the request names, in its order;
+# (2) no slot heading ("Context", "Options", "Decision", "Consequences",
+# "Overview", "Background"); (3) one diagram and no document when one
+# diagram is the request.
+
+- id: webhook-named-sections
+  family: flows
+  request: "Write up our webhook retry policy for the integrations team. Three sections, in this order: (1) What we do NOT retry, (2) How a retry gets scheduled, (3) What we promise customers. Notes from the thread, in no particular order: we use a delivery worker that pulls from the webhook-deliveries queue (SQS), and on failure it re-enqueues with a delay. Backoff is 30s, 2m, 10m, 1h, 6h, then we stop, so 6 attempts total counting the first one. A 410 Gone disables the endpoint immediately, no more deliveries, and we email the account owner. 4xx other than 408 and 429 are not retried (customer's bug, retrying won't help). 429: we honor Retry-After if it's under 1h, otherwise use our own schedule. Timeouts: we wait 10s for a response, a timeout counts as a failure and is retried. After the last attempt fails the event goes to the webhook-dlq and shows as Failed in the dashboard; the customer can hit Replay for 30 days. Every delivery carries X-Webhook-Id, same id on every retry, so customers can dedupe. We say 'at least once' in the public docs. Priya (integrations lead) wants to know if we should cap the total retry window at 24h instead of about 7h; nobody has decided. An endpoint gets auto-disabled after 3 days of 100% failures (Marco thinks it's 3 days, might be 5, check with platform)."
+  expected: [table, flow, statustable]
+  acceptable: [steps, sequence, list, state]
+  wrong: [c4, erd, timeline]
+  facts: ["410", "408", "429", retry-after, 10 s|10s, webhook-deliveries, webhook-dlq|dlq, x-webhook-id, at least once, 30 days, replay, 24 h|24h, priya, 6 h|6h]
+  sections: [not retry, scheduled, promise]
+
+- id: search-labelled-adr
+  family: business
+  request: "need an ADR for moving product search off Postgres full-text. here's what I have: search p95 is 1.9s on the catalog page now, was 400ms a year ago. catalog went from 180k to 2.1M SKUs. the tsvector index is 38GB and autovacuum on the products table now takes ~50 min and blocks our nightly price import twice a week. we tried a read replica just for search in March: p95 went to 1.4s, not enough, and replica lag made new products invisible for up to 4 min which merchandising hated. plan is OpenSearch, 3 nodes, managed (AWS). indexer consumes the product-changes Kafka topic we already have for the recommendations team. postgres stays source of truth. search-api reads OpenSearch, falls back to the old postgres query if OpenSearch is down or slower than 800ms. target p95 250ms. cost about $1,400/mo. Dana (platform) owns the cluster. I own search-api (Sam). stuff I'm not sure about: how we reindex all 2.1M without hammering prod, haven't figured that out. also whether the fallback is even safe at current traffic, since the old query is the thing that's slow. this is going to arch review thursday."
+  expected: [block, c4, options, stats]
+  acceptable: [flow, sequence, benchmark, bignumber, dfd, proscons]
+  wrong: [scqa, swot, timeline]
+  facts: [opensearch, postgres, 1.9 s|1.9s, 400 ms|400ms, 2.1m, 38 gb|38gb, read replica|replica, 1.4 s|1.4s, 4 min, product-changes, kafka, 800 ms|800ms, 250 ms|250ms, "1,400", dana, sam, reindex, fallback]
+
+- id: one-diagram-reset
+  family: flows
+  request: "One diagram only, no write-up around it: how our password reset works. The user asks for a reset in the web app. auth-api makes a single-use token (15 minute TTL), stores only its hash in Postgres, and asks the email service to send the link. The user opens the link and submits a new password with the token. auth-api checks the hash and the TTL, sets the password, deletes the token, and revokes every other session for that user. A wrong or expired token gets a 400 and nothing changes."
+  expected: [sequence]
+  acceptable: [flow, swimlane]
+  wrong: [steps, table, state]
+  facts: [auth-api, token, 15 min, hash, postgres, email, password, session, "400"]

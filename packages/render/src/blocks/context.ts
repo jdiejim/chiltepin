@@ -177,16 +177,7 @@ export function renderContext(data: ContextData): string {
   const px = (v: number): number => Math.round((WIDTH * v) / scaleMax);
 
   const height = TOP + BAR_H + 8;
-  const hatchId = `ctx-over-${Math.round(window)}-${Math.round(sum)}`;
   let s = `<svg viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}" role="img"><title>Context window</title>`;
-  if (over) {
-    // The over-budget hatch: negative diagonals, open between, so the
-    // segments under it still read.
-    s +=
-      `<defs><pattern id="${hatchId}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-      `<rect width="6" height="6" fill="var(--paper)" fill-opacity="0.25"/>` +
-      `<line x1="0" y1="0" x2="0" y2="6" stroke="var(--negative)" stroke-width="2.2"/></pattern></defs>`;
-  }
 
   // The window summary: top-right, or at the boundary when the bar runs past it.
   const windowText = `window: ${fmt(window)} ${unit}`;
@@ -232,7 +223,7 @@ export function renderContext(data: ContextData): string {
   // Over budget: the hatch over the part past the window, under the labels.
   if (over) {
     const ow = Math.max(WIDTH - bx, 2);
-    s += `<path d="${segPath(bx, ow, TOP, BAR_H, 0, RADIUS)}" fill="url(#${hatchId})" data-decorative="1"/>`;
+    s += `<path d="${segPath(bx, ow, TOP, BAR_H, 0, RADIUS)}" fill="url(#ctxOver)" data-decorative="1"/>`;
   }
 
   // In-bar labels on top of the bar (and of the hatch).

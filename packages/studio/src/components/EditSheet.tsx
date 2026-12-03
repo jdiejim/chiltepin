@@ -20,9 +20,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  deleteYamlPath,
   editableBodyYaml,
-  setYamlPath,
   BLOCK_FAMILIES,
   isDialectSource,
   BLOCK_FAMILY,
@@ -31,8 +29,9 @@ import {
   type TypedSegment,
 } from 'chiltepin-core';
 import { DirectLayer } from '../direct/DirectLayer.js';
-import type { DirectHost } from '../direct/host.js';
+import { deletePathInBody, setPathInBody, setPathsInBody, type DirectHost } from '../direct/host.js';
 import { mapDiagnosticsToFields, previewBlock } from '../lib/blockPreview.js';
+import { sheetKeyAction } from '../lib/sheetKeys.js';
 import { docSurface } from '../state/derive.js';
 import { useSystemDark } from '../lib/systemDark.js';
 import { useDerived, useStudio } from '../state/store.js';
@@ -149,45 +148,60 @@ function SheetInner({ seg, revealField }: {
   };
   const cancel = (): void => closeSheet();
 
+  // The sheet hears every keydown in both phases and acts in one of them
+  // (`sheetKeyAction`): ⌘⏎ while capturing, Esc while bubbling — so a popover
+  // that closes on Esc from its own capture listener (check results, Share,
+  // Settings, the delete confirm, the shortcuts card) keeps that Esc, and one
+  // press never closes the popover AND discards this draft.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      // The review dialog (⌘S with autosave off) floats above the sheet and
-      // owns Esc/⏎ while open — don't tear the sheet down underneath it.
-      if (useStudio.getState().review !== null) return;
+    const listen = (phase: 'capture' | 'bubble') => (e: KeyboardEvent): void => {
       const target = e.target instanceof HTMLElement ? e.target : null;
-      if (e.key === 'Escape') {
+      const action = sheetKeyAction(e, phase, {
+        // The review dialog (⌘S with autosave off) floats above the sheet and
+        // owns Esc/⏎ while open — don't tear the sheet down underneath it.
+        reviewOpen: useStudio.getState().review !== null,
         // An open combobox owns Esc (revert + close list) — and so do the
         // floating popovers (grid cell details, the preview micro-editor):
         // Esc closes THEM, not the sheet under them.
-        if (target !== null && target.closest('[data-combo-open="true"]') !== null) return;
-        if (document.querySelector('.stu-grid-pop, .stu-sheet .stu-dx-pop') !== null) return;
-        e.stopPropagation();
-        cancel();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        comboOpen: target !== null && target.closest('[data-combo-open="true"]') !== null,
+        floatingOpen: document.querySelector('.stu-grid-pop, .stu-sheet .stu-dx-pop') !== null,
         // Asymmetry: in an array-row TEXTAREA, ⌘⏎ advances the row instead
         // (the FormTab row handler owns it). Everywhere else it is Done.
-        if (target?.tagName === 'TEXTAREA' && target.closest('.stu-item-fields') !== null) return;
+        rowTextarea: target?.tagName === 'TEXTAREA' && target.closest('.stu-item-fields') !== null,
+      });
+      if (action === 'cancel') {
+        e.stopPropagation();
+        cancel();
+      } else if (action === 'done') {
         e.preventDefault();
         done();
       }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    const onCapture = listen('capture');
+    const onBubble = listen('bubble');
+    window.addEventListener('keydown', onCapture, true);
+    window.addEventListener('keydown', onBubble);
+    return () => {
+      window.removeEventListener('keydown', onCapture, true);
+      window.removeEventListener('keydown', onBubble);
+    };
   }, [draft, dirty]);
 
+  // Every structured write goes through the body-level editors in
+  // `direct/host.ts`: the form and the preview address canonical data, so a
+  // path into a terse item (`- api --> app: 200 ok`) must expand that item
+  // before it lands. A bare `setYamlPath` on the draft breaks the block.
   const commitPath = (path: YamlPath, value: unknown): void => {
-    commitDraft(setYamlPath(draftRef.current, path, value, seg.kind));
+    commitDraft(setPathInBody(draftRef.current, seg.kind, path, value));
     // Scalar commits are real typing (structural seeds commit objects/arrays)
     // — that's the "fill a field" action the tour advances on.
     if (typeof value !== 'object' || value === null) emitTourAction('field-commit');
   };
   const deletePath = (path: YamlPath): void => {
-    commitDraft(deleteYamlPath(draftRef.current, path));
+    commitDraft(deletePathInBody(draftRef.current, seg.kind, path));
   };
   const stagePath = (path: YamlPath, value: unknown): void => {
-    scheduleRefresh(() => setYamlPath(draftRef.current, path, value, seg.kind));
+    scheduleRefresh(() => setPathInBody(draftRef.current, seg.kind, path, value));
   };
 
   /* ---- direct editing inside the preview (always on) ---- */
@@ -209,13 +223,9 @@ function SheetInner({ seg, revealField }: {
   const previewHost = useMemo<DirectHost>(
     () => ({
       kind: seg.kind,
-      commitPath: (path, value) => commitDraft(setYamlPath(draftRef.current, path, value, seg.kind)),
-      commitPaths: (sets) => {
-        let raw = draftRef.current;
-        for (const s of sets) raw = setYamlPath(raw, s.path, s.value, seg.kind);
-        commitDraft(raw);
-      },
-      deletePath: (path) => commitDraft(deleteYamlPath(draftRef.current, path)),
+      commitPath: (path, value) => commitDraft(setPathInBody(draftRef.current, seg.kind, path, value)),
+      commitPaths: (sets) => commitDraft(setPathsInBody(draftRef.current, seg.kind, sets)),
+      deletePath: (path) => commitDraft(deletePathInBody(draftRef.current, seg.kind, path)),
       openFull: () => setTab('yaml'),
       notify: (message) => useStudio.getState().toast(message),
     }),
@@ -406,11 +416,27 @@ function SheetInner({ seg, revealField }: {
 /** Mounts the sheet whenever the store points it at a typed segment. */
 export function EditSheet(): JSX.Element | null {
   const index = useStudio((s) => s.sheet);
+  const sheetKey = useStudio((s) => s.sheetKey);
   const revealField = useStudio((s) => s.sheetReveal);
+  const closeSheet = useStudio((s) => s.closeSheet);
   const { doc } = useDerived();
   const seg = index !== null ? doc.segments[index] : undefined;
-  if (index === null || seg === undefined || seg.kind === 'markdown') return null;
-  // raw participates in the key so an external silent refetch (only possible
+  const block = seg !== undefined && seg.kind !== 'markdown' ? seg : null;
+
+  // The store follows the sheet's block across edits and closes the sheet
+  // when the block is gone. This is the backstop: a sheet index that points
+  // at no block must never stay set with nothing on screen — the app would
+  // keep treating every key as the sheet's.
+  const orphaned = index !== null && block === null;
+  useEffect(() => {
+    if (orphaned) closeSheet();
+  }, [orphaned, closeSheet]);
+
+  if (block === null) return null;
+  // Keyed by the OPEN, not the index: a block that moves keeps its sheet and
+  // its draft. raw participates so an external silent refetch (only possible
   // while the draft is pristine) remounts the sheet with fresh content.
-  return <SheetInner key={`${index}:${seg.kind}:${seg.raw}`} seg={seg} revealField={revealField} />;
+  return (
+    <SheetInner key={`${sheetKey}:${block.kind}:${block.raw}`} seg={block} revealField={revealField} />
+  );
 }

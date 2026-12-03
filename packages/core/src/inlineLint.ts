@@ -25,6 +25,7 @@ import {
   stringsAt,
   type InlineFinding,
 } from './inline.js';
+import { own } from './own.js';
 import { closest } from './suggest.js';
 import type { Document, Segment, TypedSegment } from './types.js';
 import { locateYamlPath } from './yaml.js';
@@ -45,7 +46,7 @@ const STATUS_LIST = CHIP_STATUSES.map((s) => `.${s}`).join(', ');
 
 /** Icon names near `name`, a synonym first. A short name allows one edit, so `:nope:` suggests nothing. */
 function iconSuggestions(name: string): string[] {
-  const synonym = ICON_SYNONYMS[name];
+  const synonym = own(ICON_SYNONYMS, name);
   const near = closest(name, ICON_NAMES, name.length <= 4 ? 1 : 2);
   return [...new Set([...(synonym !== undefined ? [synonym] : []), ...near])];
 }
@@ -168,7 +169,9 @@ function collectRuns(doc: Document): Run[] {
       flush();
       continue;
     }
-    // A typed block inside an open Markdown fence is example content.
+    // A typed block after a fence marker that never closed is left alone. (A
+    // closed example fence is whole inside one prose run: the splitter keeps
+    // a typed fence shown inside a longer fence as prose.)
     if (fence !== undefined || seg.parseError !== undefined || seg.kind === 'meta') continue;
     for (const field of inlineMdStrings(seg.kind, seg.data)) {
       runs.push({ text: field.text, section, where: () => fieldWhere(seg, field.path) });

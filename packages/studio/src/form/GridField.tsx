@@ -8,8 +8,9 @@
  * - an editable HEADER row bound to the sibling `columns` field when the
  *   block has one (string | { label, align, highlight } unions supported);
  * - add/remove row and column — column ops are COMPOUND (columns + every
- *   row via the pure `grid.ts` ops, v8 padding semantics), committed
- *   together so they stay one consistent edit;
+ *   row + the table's `foot`, built by the pure `grid.ts` writers), committed
+ *   together so they stay one consistent edit; a row is appended or removed
+ *   by its own index, so the other rows keep their source text;
  * - a per-cell "⋯" popover exposing the DETAILED object form (tone, lead,
  *   highlight — whatever the union's object arm declares) plus a
  *   "Back to plain text" simplifier;
@@ -26,12 +27,13 @@ import { SmartControl } from './controls.js';
 import { humanizeFieldName } from '../direct/paths.js';
 import { resolveControl } from './fieldKind.js';
 import {
-  gridAddRow,
+  gridAddColumnSets,
+  gridAppendRowSet,
+  gridCellSet,
   gridColCount,
   gridEnterAction,
-  gridInsertColumn,
-  gridRemoveColumn,
-  gridRemoveRow,
+  gridRemoveColumnSets,
+  type GridWrite,
 } from './grid.js';
 import { toDetailedValue, toSimpleValue, unionObjectArm } from './union.js';
 
@@ -257,6 +259,11 @@ export function GridField({ path, value, element, ctx }: {
 
   const colCount = Math.max(1, gridColCount(columns ?? undefined, rows));
   const rootRef = useRef<HTMLDivElement>(null);
+  // The rows as of the LAST render. The ⏎ rhythm runs a tick after the cell's
+  // own commit; it must read the rows that commit produced, not the ones this
+  // render's handlers closed over.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const [detail, setDetail] = useState<{
     kind: 'cell' | 'col';
     r: number;
@@ -294,30 +301,40 @@ export function GridField({ path, value, element, ctx }: {
     return () => clearTimeout(t);
   }, [focusCell]);
 
-  /** Column ops commit columns AND rows together (one consistent edit). */
-  const commitColumnsResult = (res: { columns: unknown[] | null; rows: unknown[][] }): void => {
-    if (colsSpec !== null && res.columns !== null) ctx.commitPath(['columns'], res.columns);
-    ctx.commitPath(path, res.rows);
+  /** Several writes land as one consistent edit (the sheet composes them on its draft). */
+  const commitSets = (sets: readonly GridWrite[]): void => {
+    for (const s of sets) ctx.commitPath(s.path, s.value);
   };
 
   const addColumn = (): void => {
-    commitColumnsResult(gridInsertColumn(columns ?? undefined, rows, colCount));
-    requestCellFocus(colsSpec !== null ? `h-${colCount}` : `0-${colCount}`);
+    commitSets(
+      gridAddColumnSets({ kind: ctx.blockKind, data: ctx.rootData, path, columns: columns ?? undefined, rows }),
+    );
+    requestCellFocus(columns !== null ? `h-${colCount}` : `0-${colCount}`);
   };
   const removeColumn = (c: number): void => {
+    const sets = gridRemoveColumnSets({
+      kind: ctx.blockKind,
+      data: ctx.rootData,
+      path,
+      columns: columns ?? undefined,
+      rows,
+      at: c,
+    });
+    if (sets === null) return; // refused: the block keeps its last column
     setDetail(null);
-    commitColumnsResult(gridRemoveColumn(columns ?? undefined, rows, c));
+    commitSets(sets);
   };
   const addRow = (): void => {
-    ctx.commitPath(path, gridAddRow(columns ?? undefined, rows));
+    commitSets([gridAppendRowSet(path, rows, colCount)]);
     requestCellFocus(`${rows.length}-0`);
   };
   const removeRow = (r: number): void => {
     setDetail(null);
-    ctx.commitPath(path, gridRemoveRow(rows, r));
+    ctx.deletePath([...path, r]);
   };
 
-  /** The ⏎ rhythm — runs after the input's own Enter commit (microtask). */
+  /** The ⏎ rhythm — runs a tick after the input's own Enter commit. */
   const onGridKey = (e: React.KeyboardEvent): void => {
     if (e.key !== 'Enter') return;
     const target = e.target as HTMLElement;
@@ -329,12 +346,17 @@ export function GridField({ path, value, element, ctx }: {
     if (!Number.isInteger(r) || !Number.isInteger(c)) return;
     e.preventDefault();
     window.setTimeout(() => {
-      const action = gridEnterAction({ rows, row: r, col: c, colCount });
+      // `rowsRef`, not `rows`: the cell this ⏎ committed is in the ref's rows
+      // and not in this handler's closure. Deciding from the closure read a
+      // just-typed row as empty (and deleted it); writing the closure's rows
+      // back put the old value over the typed one.
+      const now = rowsRef.current;
+      const action = gridEnterAction({ rows: now, row: r, col: c, colCount });
       if (action.kind === 'advance') {
         requestCellFocus(`${action.row}-${action.col}`);
       } else if (action.kind === 'append') {
-        ctx.commitPath(path, gridAddRow(columns ?? undefined, rows));
-        requestCellFocus(`${rows.length}-0`);
+        commitSets([gridAppendRowSet(path, now, colCount)]);
+        requestCellFocus(`${now.length}-0`);
       } else {
         // exit — drop the untouched row and move past the grid.
         ctx.deletePath([...path, r]);
@@ -422,7 +444,7 @@ export function GridField({ path, value, element, ctx }: {
                           node={cellNode}
                           arm={cellArm}
                           gridPos={`${r}-${c}`}
-                          onCommit={(v) => ctx.commitPath([...path, r, c], v)}
+                          onCommit={(v) => commitSets([gridCellSet(path, row, r, c, v)])}
                         />
                         {toned && (
                           <span

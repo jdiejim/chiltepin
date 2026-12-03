@@ -424,12 +424,34 @@ export const INLINE_MD_FIELDS: Readonly<Partial<Record<BlockType, readonly strin
   prose: ['blocks[].text', 'blocks[].items[]'],
   scqa: ['situation', 'complication', 'question', 'answer', 'because[]'],
   table: ['columns[]', 'columns[].label', 'rows[][]', 'rows[][].v', 'foot[]', 'foot[].v', 'note'],
+  exhibit: [
+    'takeaway',
+    'source',
+    ...['panels[]', 'panels[].panels[]'].flatMap((p) => [
+      `${p}.text`,
+      `${p}.list[]`,
+      `${p}.note`,
+      `${p}.cards[].body`,
+      `${p}.cards[].sections[].text`,
+      `${p}.rows[].cells[]`,
+      `${p}.rows[].cells[].body`,
+      `${p}.columns[].cards[].body`,
+    ]),
+  ],
 };
 
 /** The block fields that name one icon (`icon: rocket`). */
 export const ICON_FIELDS: Readonly<Partial<Record<BlockType, readonly string[]>>> = {
   list: ['items[].icon'],
   drivers: ['items[].icon'],
+  exhibit: ['panels[]', 'panels[].panels[]'].flatMap((p) => [
+    `${p}.icon`,
+    `${p}.chips[].icon`,
+    `${p}.cards[].icon`,
+    `${p}.cards[].chips[].icon`,
+    `${p}.rows[].cells[].icon`,
+    `${p}.columns[].cards[].icon`,
+  ]),
 };
 
 /** One string a field path reaches, with its concrete path. */

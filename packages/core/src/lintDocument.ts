@@ -15,12 +15,12 @@
 
 import { lintDensity } from './density.js';
 import type { Diagnostic } from './diagnostics.js';
+import { lintExhibits } from './exhibitLints.js';
 import { lintGenericLabels } from './genericLabels.js';
 import { lintGraphs } from './graphLints.js';
 import { lintInline } from './inlineLint.js';
 import { lintLocalLinks } from './links.js';
 import { lintProse } from './prose/lint.js';
-import { lintTemplateEcho } from './templateEcho.js';
 import type { Document } from './types.js';
 import { validateDocument } from './validate.js';
 
@@ -40,10 +40,12 @@ export function lintDocument(doc: Document, file: string): Diagnostic[] {
     ...lintInline(doc, file),
     // A design nudge ("split this diagram"), never a gate.
     ...lintDensity(doc, file),
-    // Placeholder node names (`Service A`, `New node`): a template echo.
+    // Placeholder node names (`Service A`, `New node`).
     ...lintGenericLabels(doc, file),
     ...lintGraphs(doc, file),
-    ...lintTemplateEcho(doc, file),
+    // Exhibits: a legend colour no card uses, a connector that joins nothing,
+    // and one composition repeated slide after slide.
+    ...lintExhibits(doc, file),
     ...lintLocalLinks(doc, file),
   ];
 }

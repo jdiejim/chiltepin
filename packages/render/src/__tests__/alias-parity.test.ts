@@ -66,7 +66,10 @@ describe('alias render parity (byte-equality with the canonical fence)', () => {
       // YAML lines ahead of the original body.
       const alias = BLOCK_ALIASES[name];
       if (alias === undefined) throw new Error(`no alias entry for ${name}`);
+      // The body wins over the patch (as in the parser): a key the fixture
+      // sets itself is not spelled a second time.
       const patchLines = Object.entries(alias.patch ?? {})
+        .filter(([k]) => !new RegExp(`^${k}:`, 'm').test(md))
         .map(([k, v]) => `${k}: ${String(v)}\n`)
         .join('');
       const canonicalMd = md.replace(`\`\`\`${name}\n`, `\`\`\`${alias.type}\n${patchLines}`);
@@ -79,4 +82,23 @@ describe('alias render parity (byte-equality with the canonical fence)', () => {
       expect(html, name).toBe(canonicalHtml);
     });
   }
+
+  it('an old `waterfall` fence with no unit renders as the canonical chart with its whole patch', () => {
+    const body = 'items:\n  - { label: Gateway, value: 20 }\n  - { label: Service, value: 90 }\n';
+    const alias = BLOCK_ALIASES['waterfall'];
+    if (alias === undefined) throw new Error('no alias entry for waterfall');
+    const patchLines = Object.entries(alias.patch ?? {})
+      .map(([k, v]) => `${k}: ${String(v)}\n`)
+      .join('');
+    const draw = (md: string): string =>
+      renderDocumentSegments(parseDocument(md, 'waterfall'))
+        .segments.map((s) => s.html)
+        .join('');
+    const old = draw(`\`\`\`waterfall\n${body}\`\`\`\n`);
+    const canonical = draw(`\`\`\`chart\n${patchLines}${body}\`\`\`\n`).replace(
+      `SECTION 01 · ${SECTION_LABEL[alias.type]}`,
+      `SECTION 01 · ${alias.sectionLabel}`,
+    );
+    expect(old).toBe(canonical);
+  });
 });

@@ -4,6 +4,10 @@
  * dirty). Shows the block-level change summary from `state/changes.ts`;
  * Apply routes through the normal save path (409/conflict flow untouched),
  * Cancel keeps the doc dirty and writes nothing.
+ *
+ * It also opens when the author leaves a doc with unsaved edits (another
+ * doc, a new doc) with autosave OFF: the store parks the switch in
+ * `reviewThen`. Apply saves and then goes there; Cancel stays.
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -27,6 +31,7 @@ function Glyph({ change }: { change: ChangeItem['change'] }): JSX.Element {
 
 export function ReviewDialog(): JSX.Element | null {
   const review = useStudio((s) => s.review);
+  const reviewThen = useStudio((s) => s.reviewThen);
   const slug = useStudio((s) => s.currentSlug);
   const savedSource = useStudio((s) => s.savedSource);
   const source = useStudio((s) => s.source);
@@ -95,6 +100,11 @@ export function ReviewDialog(): JSX.Element | null {
               </>
             )}
           </p>
+          {reviewThen !== null && (
+            <p className="stu-review-sub">
+              Apply saves them, then opens <code>{reviewThen}</code>. Cancel stays here.
+            </p>
+          )}
         </header>
         <div className="stu-review-list">
           {items.length === 0 ? (

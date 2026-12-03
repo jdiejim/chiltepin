@@ -112,7 +112,10 @@ describe('alias-insert wiring', () => {
   });
 
   it('aliasPatchSummary renders the patch as key: value', () => {
-    expect(aliasPatchSummary('waterfall')).toBe('kind: waterfall');
+    // The old `waterfall` type was a latency budget: its fence keeps the
+    // `ms` unit the canonical chart no longer assumes.
+    expect(aliasPatchSummary('waterfall')).toBe('kind: waterfall, unit: ms');
+    expect(aliasPatchSummary('funnel')).toBe('kind: funnel');
     expect(aliasPatchSummary('not-an-alias')).toBe('');
   });
 });

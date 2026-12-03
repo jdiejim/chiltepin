@@ -17,6 +17,8 @@ with typed, fenced YAML blocks, where the \`.md\` file on disk is the single sou
 of truth. Whenever you create or edit documentation in a Chiltepin project, follow
 the grammar and rules below exactly:
 
+- Build every doc from the request and its facts: its scope, its sections, its
+  nouns. No kind of document has a fixed outline, and there is no template to fill.
 - Keep narrative in plain Markdown; put every structured thing (diagram, table,
   roadmap, story) in a documented typed block. Never paste raw HTML or SVG.
 - Use only the documented block types and their documented fields — the schemas
@@ -26,7 +28,7 @@ the grammar and rules below exactly:
 - Edit blocks surgically — don't regenerate whole files.
 - A change is done only when \`chiltepin check\` passes (if the tooling is available).
 
-The complete block grammar, field contract, and authoring recipe follow.
+The complete block grammar and the authoring method follow.
 
 ---
 `;

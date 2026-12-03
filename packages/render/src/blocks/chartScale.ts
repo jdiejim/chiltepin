@@ -39,11 +39,49 @@ function signOf(v: number, text: string): string {
   return v < 0 && /[1-9]/.test(text) ? MINUS : '';
 }
 
-/** A grouped number: `12480331` → `12,480,331`; `-0.25` → `−0.25`. */
+/**
+ * A grouped number: `12480331` → `12,480,331`; `-0.25` → `−0.25`. A value
+ * too small for `maxDecimals` keeps its first two significant digits, so
+ * `0.004` prints as `0.004`, never as `0`.
+ */
 export function groupNum(v: number, maxDecimals = 2): string {
   if (!Number.isFinite(v)) return String(v);
-  const text = groupAbs(Math.abs(v), maxDecimals);
+  const a = Math.abs(v);
+  let text = groupAbs(a, maxDecimals);
+  if (a > 0 && !/[1-9]/.test(text)) text = smallAbs(a);
   return signOf(v, text) + text;
+}
+
+/** The most decimals a label prints; a smaller value prints in exponent form. */
+const MAX_DECIMALS = 20;
+
+/** A value below the rounding step, at two significant digits: `0.0035`, `0.0000002`. */
+function smallAbs(a: number): string {
+  const decimals = Math.ceil(-Math.log10(a)) + 1;
+  return decimals > MAX_DECIMALS ? String(a) : groupAbs(a, decimals);
+}
+
+/**
+ * The decimals a tick step needs: 0 for a whole step, 1 for 0.5, 3 for
+ * 0.005. Reads the smallest gap between two ticks.
+ */
+function stepDecimals(ticks: readonly number[]): number {
+  let step = Infinity;
+  for (let i = 1; i < ticks.length; i++) {
+    const gap = Math.abs((ticks[i] ?? 0) - (ticks[i - 1] ?? 0));
+    if (gap > 0 && gap < step) step = gap;
+  }
+  if (!Number.isFinite(step) || step >= 1) return 0;
+  return Math.min(MAX_DECIMALS, Math.ceil(-Math.log10(step) - 1e-9));
+}
+
+/**
+ * A tick without float noise: 12 significant digits, and an exact 0 at the
+ * origin. Relative to the step, so a scale of millionths keeps its ticks (a
+ * fixed 6-decimal round turned every one of them into 0).
+ */
+function roundTick(v: number, step: number): number {
+  return Math.abs(v) < step / 2 ? 0 : Number(v.toPrecision(12));
 }
 
 const SI: ReadonlyArray<readonly [number, string]> = [
@@ -82,11 +120,12 @@ function withUnit(num: string, unit: string | undefined): string {
 }
 
 /**
- * A value label: grouped below `from` (default 10,000: `1,234`, `0.25`),
- * compact from it (3 significant digits: `12.5k`, `1.25M`, `−340k`), the unit
- * kept. A byte unit scales: `3200000000` with `B` → `3.2 GB`.
+ * A value label: grouped below `from` (default 10,000: `1,234`, `0.25`, at
+ * most `decimals` decimals), compact from it (3 significant digits: `12.5k`,
+ * `1.25M`, `−340k`), the unit kept. A byte unit scales: `3200000000` with `B`
+ * → `3.2 GB`.
  */
-export function compactNum(v: number, unit?: string, from = 1e4): string {
+export function compactNum(v: number, unit?: string, from = 1e4, decimals = 2): string {
   if (!Number.isFinite(v)) return String(v);
   const a = Math.abs(v);
   if (isByteUnit(unit)) {
@@ -105,7 +144,7 @@ export function compactNum(v: number, unit?: string, from = 1e4): string {
       return `${signOf(v, text)}${text} ${s}`;
     }
   }
-  if (a < Math.max(from, 1e3)) return withUnit(groupNum(v), unit);
+  if (a < Math.max(from, 1e3)) return withUnit(groupNum(v, decimals), unit);
   for (let i = 0; i < SI.length; i++) {
     const [d, s] = SI[i] ?? [1, ''];
     if (a < d) continue;
@@ -125,12 +164,16 @@ export function compactNum(v: number, unit?: string, from = 1e4): string {
 /**
  * The value-label formatter for a chart whose axis reads `ticks`: when the
  * axis prints a suffix (`25k · 50k`), every value from 1,000 up takes one too
- * (`9k`, not `9,000`), so labels and axis speak the same units.
+ * (`9k`, not `9,000`), so labels and axis speak the same units. A value
+ * label is one decimal finer than the tick step, never coarser than it.
  */
 export function valueFormat(ticks: readonly number[], unit?: string): (v: number) => string {
   const top = Math.max(0, ...ticks.map((t) => Math.abs(t)));
   const from = top >= 1e4 ? 1e3 : 1e4;
-  return (v) => compactNum(v, unit, from);
+  // One decimal finer than the axis step: on ticks of 0.005, the bars 0.012
+  // and 0.018 must not both read "0.02".
+  const decimals = Math.max(2, stepDecimals(ticks) + 1);
+  return (v) => compactNum(v, unit, from, decimals);
 }
 
 /** An exact value: every digit, thousands grouped (`2,055,000 USD`). A byte unit still scales. */
@@ -185,7 +228,7 @@ export function zeroScale(dataMin: number, dataMax: number, ceiling?: number): L
   const hi = top > 0 ? Math.ceil(top / step - 1e-9) * step : 0;
   const ticks: number[] = [];
   const n = Math.round((hi - lo) / step);
-  for (let i = 0; i <= n; i++) ticks.push(Math.round((lo + i * step) * 1e6) / 1e6 || 0);
+  for (let i = 0; i <= n; i++) ticks.push(roundTick(lo + i * step, step));
   return { lo: ticks[0] ?? lo, hi: ticks[ticks.length - 1] ?? hi, ticks };
 }
 
@@ -193,6 +236,16 @@ export function zeroScale(dataMin: number, dataMax: number, ceiling?: number): L
 export function fmt(v: number, unit: string | undefined): string {
   const n = Math.round(v * 100) / 100;
   return `${n}${unit ?? ''}`;
+}
+
+/**
+ * The extent an axis scales: `max - min`, or for a flat one (every value
+ * equal) the value itself, 1 at zero. A flat extent has no step of its own.
+ */
+export function flatSpan(min: number, max: number): number {
+  const extent = max - min;
+  if (extent > 1e-6) return extent;
+  return Math.abs(max) > 1e-6 ? Math.abs(max) : 1;
 }
 
 /**
@@ -240,7 +293,7 @@ export function niceNear(raw: number): number {
 export function niceTicks(max: number): number[] {
   const step = niceStep(max);
   const n = Math.max(1, Math.ceil(max / step - 1e-9));
-  return Array.from({ length: n + 1 }, (_v, i) => Math.round(i * step * 1e6) / 1e6);
+  return Array.from({ length: n + 1 }, (_v, i) => roundTick(i * step, step));
 }
 
 export interface NumScale {
@@ -268,7 +321,7 @@ export function numScale(values: readonly number[]): NumScale {
   const max = Math.ceil(hi / step) * step;
   const ticks: number[] = [];
   // Guard float drift so the last tick always lands on `max`.
-  for (let t = min; t <= max + step / 2; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
+  for (let t = min; t <= max + step / 2; t += step) ticks.push(roundTick(t, step));
   return { min, max, ticks };
 }
 

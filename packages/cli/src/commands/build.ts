@@ -22,7 +22,9 @@
  * Schema and reference errors do not fail the build — `chiltepin check`
  * remains the CI gate. A renderer that throws is an `E_RENDER` error: that
  * document gets a placeholder page, the rest of the build finishes, and the
- * exit code is 1.
+ * exit code is 1. A document whose output path is taken (`docs/index.md` and
+ * the site index both need `index.html`) is an `E_PAGE_COLLISION` error: it is
+ * not built, and the exit code is 1.
  */
 
 import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -139,7 +141,7 @@ export async function runBuild(opts: BuildOptions): Promise<BuildResult> {
     diagnostics,
     missingAssets: missing,
     assets: copied,
-    exitCode: diagnostics.some((d) => d.code === 'E_RENDER') ? 1 : 0,
+    exitCode: diagnostics.some((d) => d.code === 'E_RENDER' || d.code === 'E_PAGE_COLLISION') ? 1 : 0,
   };
 }
 

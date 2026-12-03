@@ -83,6 +83,28 @@ new preferred 10 of 14; mean fidelity 3.64 → 4.57, clarity 2.14 → 3.50,
 structure 4.07 → 4.21, substance 4.50 → 4.36. Cost rose 27% (the render-and-
 review step). Runs and judge files live in `.scratch/evals/`.
 
+`gen-2026-12-02` compared the prompt-first skill (no recipes, no derivations,
+`reference/outline.md`) with the skill at commit `80bf8f8`, on one CLI build:
+8 existing cases and the 3 prompt-first cases, a fresh agent per case and
+arm, one blind judge per case.
+
+| Run | Selection | Clean first write | Clean at handoff | In the 2–5 block budget | Mean tokens | Blind A/B |
+|---|---|---|---|---|---|---|
+| `gen-2026-12-02` old skill | 11/11 | 7/11 | 11/11 | 7/11 | 88.9K | preferred 4 of 11 |
+| `gen-2026-12-02` new skill | 11/11 | 10/11 | 11/11 | 10/11 | 92.1K | preferred 7 of 11 |
+
+Old → new judge means: fidelity 3.91 → 4.09, clarity 4.18 → 3.64, structure
+4.09 → 4.36, substance 3.91 → 3.73, opening 4.73 → 4.45, ending 3.82 → 4.36;
+the overall mean is 4.11 for both. The run found five faults in the new
+text, fixed the same day: a one-diagram doc with no `meta` rendered as
+"Untitled"; a section the request named lost its name to a claim; a number
+in a heading disagreed with its block; open decisions hid in a collapsed
+`faq`; "(assumed)" sat on arrow labels. Diagram clarity fell because the new
+docs draw more failure paths (4 crossings against 1). Both arms wrote the
+three named sections in order, and both wrote one diagram when one was
+asked. The agents ran on Sonnet, so tokens do not compare with the rows
+above. Report: `.scratch/evals/gen-2026-12-02/REPORT.md`.
+
 `orch-2026-10-21` ran the two orchestrator cases twice each, with a hand-built
 reference (`docs/examples/orchestrator-agent.md`) scored by `--cases`. All 4
 runs built the orchestrator from the kit (no `agentloop`), drew 21/21 named

@@ -14,9 +14,13 @@ you build each diagram from the fact inventory of step 1.
 2. **Set `kind` on every node.** The kind picks the glyph, the shape, and the
    hue of its family. Never set a colour on a node. Leave group `color`
    unset: the renderer gives each group its own hue.
-3. **Let auto-layout place nodes.** Omit `col` and `row` on every node. Set
-   them only when position carries meaning, and then on every node: a fixed
-   tier order, or nodes inside `groups` (groups sit on grid cells).
+3. **Let auto-layout place nodes, and give it a good order.** Omit `col`
+   and `row` on every node. Auto-layout reads the order you write: list
+   the nodes as the reader follows them, the trigger first and the result
+   last, and each branch node after the node it leaves (`outline.md`). Set
+   `col` and `row` only when position carries meaning, and then on every
+   node: a fixed tier order, or nodes inside `groups` (groups sit on grid
+   cells). Never set them to repair an order problem.
 4. **Use groups only for real boundaries**: a trust zone, a deploy unit (VPC,
    cluster, region), or an owner (a team, a vendor). A group that only
    decorates is noise, and an empty group warns (`W_EMPTY_GROUP`).

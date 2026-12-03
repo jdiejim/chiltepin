@@ -22,6 +22,7 @@ import { renderLegend, type LegendItem } from '../svg/legend.js';
 import { roundedPath } from '../svg/shapes.js';
 import { cutTitle, fitText, FONT, reportCut, textWidth, type Wrapped } from '../svg/wrapText.js';
 import { bl, bp } from '../paths.js';
+import { dagreKey } from './autoLayout.js';
 import { diagramFrame } from './frame.js';
 import { DECORATIVE } from '../svg/decorative.js';
 
@@ -155,33 +156,25 @@ export function renderUml(data: BlockDataMap['uml']): string {
   const g = new dagre.graphlib.Graph({ multigraph: true });
   g.setGraph({ rankdir: 'TB', nodesep: 46, ranksep: 58, marginx: 20, marginy: 20 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const c of classes) g.setNode(c.id, { width: wOf(c), height: clsH(c) });
-  validRels.forEach(({ rl }, i) => g.setEdge(rl.from, rl.to, {}, `e${i}`));
+  for (const c of classes) g.setNode(dagreKey(c.id), { width: wOf(c), height: clsH(c) });
+  validRels.forEach(({ rl }, i) => g.setEdge(dagreKey(rl.from), dagreKey(rl.to), {}, `e${i}`));
   dagre.layout(g);
 
   const graph = g.graph();
-  const width = Math.ceil(graph.width ?? 0);
-  const height = Math.ceil(graph.height ?? 0);
+  // With no class to lay out, dagre reports a size of -Infinity: an empty
+  // diagram is a small empty stage, never a viewBox the browser rejects.
+  const size = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v > 0 ? Math.ceil(v) : 40);
+  const width = size(graph.width);
+  const height = size(graph.height);
   const at = new Map<string, { x: number; y: number }>();
   for (const c of classes) {
-    const n = g.node(c.id) as { x: number; y: number } | undefined;
+    const n = g.node(dagreKey(c.id)) as { x: number; y: number } | undefined;
     if (n !== undefined) at.set(c.id, { x: n.x - wOf(c) / 2, y: n.y - clsH(c) / 2 });
   }
 
   let s =
-    `<svg viewBox="0 0 ${width} ${height}" role="img"><title>UML class diagram</title>` +
-    `<defs>` +
-    `<marker id="umlTri" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,1 L13,7 L1,13 z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.2"/></marker>` +
-    // The diamonds sit 6px outside the box edge (refX past the tip), 10px
-    // long, so they never land on a rounded corner.
-    `<marker id="umlDiaF" viewBox="0 0 20 12" refX="30" refY="6" markerWidth="11" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,6 L10,1 L19,6 L10,11 z" fill="var(--muted)"/></marker>` +
-    `<marker id="umlDiaH" viewBox="0 0 20 12" refX="30" refY="6" markerWidth="11" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,6 L10,1 L19,6 L10,11 z" fill="var(--paper)" stroke="var(--muted)" stroke-width="1.2"/></marker>` +
-    `<marker id="umlOpen" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">` +
-    `<path d="M1,1 L11,6 L1,11" fill="none" stroke="var(--muted)" stroke-width="1.3"/></marker>` +
-    `</defs>`;
+    // The relation heads (`umlTri`, `umlDiaF`, `umlDiaH`, `umlOpen`) are in the shared defs (svg/defs.ts).
+    `<svg viewBox="0 0 ${width} ${height}" role="img"><title>UML class diagram</title>`;
 
   const pending: EdgeLabelPoint[] = [];
   // A composition / aggregation diamond sits on the line just outside its
@@ -191,7 +184,7 @@ export function renderUml(data: BlockDataMap['uml']): string {
   const relKinds = new Set<RelKind>();
   s += `<g${bl('rels')}>`;
   validRels.forEach(({ rl, ri }, i) => {
-    const e = g.edge(rl.from, rl.to, `e${i}`) as { points?: Array<{ x: number; y: number }> } | undefined;
+    const e = g.edge(dagreKey(rl.from), dagreKey(rl.to), `e${i}`) as { points?: Array<{ x: number; y: number }> } | undefined;
     const pts = e?.points;
     if (pts === undefined || pts.length < 2) return;
     const st = umlRel(rl.kind);

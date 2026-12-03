@@ -6,6 +6,10 @@
  *
  * Narrow windows (≤820px) collapse the rail to a 52px icon strip; the search
  * icon (or ⌘K) opens the full rail as a temporary drawer over the canvas.
+ *
+ * Wide windows: drag the right edge to resize the rail (double-click resets
+ * it; a drag past the left snap hides it), or hide it to the same icon strip
+ * with the sidebar button or ⌘\. The size is remembered (`lib/railSize.ts`).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,8 +18,19 @@ import { hasServer } from '../api/client.js';
 import { docCheckStatus } from '../lib/checkView.js';
 import { groupDocs } from '../lib/docList.js';
 import { useDerived, useStudio } from '../state/store.js';
-import { IconGrid, IconPlus, IconSearch } from './Icons.js';
-import { TemplatePicker } from './TemplatePicker.js';
+import {
+  dragRail,
+  loadRail,
+  RAIL_DEFAULT,
+  RAIL_MAX,
+  RAIL_MIN,
+  RAIL_STEP,
+  railWidth,
+  saveRail,
+  type RailSize,
+} from '../lib/railSize.js';
+import { IconGrid, IconPlus, IconSearch, IconSidebar } from './Icons.js';
+import { NewDocDialog } from './NewDocDialog.js';
 
 function SettingsPop({ onClose }: { onClose: () => void }): JSX.Element {
   const autosave = useStudio((s) => s.autosave);
@@ -64,14 +79,17 @@ export function Rail(): JSX.Element {
   const meta = useStudio((s) => s.meta);
   const mode = useStudio((s) => s.mode);
   const currentSlug = useStudio((s) => s.currentSlug);
-  const openDoc = useStudio((s) => s.openDoc);
+  const showDoc = useStudio((s) => s.showDoc);
   const setMode = useStudio((s) => s.setMode);
   const { diagnostics } = useDerived();
   const [query, setQuery] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [newDocOpen, setNewDocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Narrow-width drawer: the full rail shown over the canvas. */
   const [drawer, setDrawer] = useState(false);
+  /** Wide windows: the dragged width, and whether the rail is hidden to its strip. */
+  const [size, setSize] = useState<RailSize>(loadRail);
+  const [resizing, setResizing] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
 
@@ -92,6 +110,60 @@ export function Rail(): JSX.Element {
           );
     return groupDocs(filtered, docsDir);
   }, [docs, q, docsDir]);
+
+  // The layout reads the rail's width from one root variable (the rail, and
+  // the keybar that must clear it), and the next visit starts from it.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--stu-rail-w', `${railWidth(size)}px`);
+    saveRail(size);
+  }, [size]);
+
+  // ⌘\ hides or shows the rail.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        setDrawer(false);
+        setSize((s) => ({ ...s, collapsed: !s.collapsed }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    setResizing(true);
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0;
+    const onMove = (ev: PointerEvent): void => {
+      setSize((s) => dragRail(ev.clientX - left, s));
+    };
+    const onUp = (ev: PointerEvent): void => {
+      handle.releasePointerCapture(ev.pointerId);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      setResizing(false);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  const resizeByKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const step = e.shiftKey ? RAIL_STEP * 4 : RAIL_STEP;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowLeft' ? -step : step;
+      setSize((s) => (s.collapsed ? { ...s, collapsed: delta < 0 } : dragRail(s.width + delta, s)));
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setSize((s) => ({ ...s, collapsed: !s.collapsed }));
+    }
+  };
 
   // ⌘K focuses the doc search (and opens the drawer on narrow widths).
   useEffect(() => {
@@ -133,10 +205,11 @@ export function Rail(): JSX.Element {
     setMode('home');
   };
 
+  // The store shows the canvas once the doc is open — and stays put when the
+  // switch is refused (unsaved edits that could not be saved first).
   const openRow = (slug: string): void => {
     setDrawer(false);
-    void openDoc(slug);
-    if (useStudio.getState().mode !== 'edit') setMode('edit');
+    void showDoc(slug);
   };
 
   const siteHref =
@@ -144,7 +217,7 @@ export function Rail(): JSX.Element {
 
   return (
     <nav
-      className={`stu-rail ${drawer ? 'stu-rail-drawer' : ''}`}
+      className={`stu-rail ${drawer ? 'stu-rail-drawer' : ''} ${size.collapsed ? 'stu-rail-collapsed' : ''} ${resizing ? 'stu-rail-resizing' : ''}`}
       aria-label="Documents"
       ref={rootRef}
       data-tour="rail"
@@ -177,19 +250,42 @@ export function Rail(): JSX.Element {
           type="button"
           className="stu-rail-mini-btn"
           title="New doc"
-          onClick={() => setPickerOpen(true)}
+          onClick={() => setNewDocOpen(true)}
         >
           <IconPlus size={15} />
+        </button>
+        <button
+          type="button"
+          className="stu-rail-mini-btn stu-rail-show"
+          title={'Show sidebar (⌘\\)'}
+          aria-label="Show sidebar"
+          onClick={() => setSize((s) => ({ ...s, collapsed: false }))}
+        >
+          <IconSidebar size={15} />
         </button>
       </div>
 
       <div className="stu-rail-full">
-        <button type="button" className="stu-rail-brand" title="All documents" onClick={goHome}>
-          <img src={markUrl} alt="" className="stu-rail-mark" aria-hidden="true" />
-          <span className="stu-rail-name">
-            chiltepin <em>studio</em>
-          </span>
-        </button>
+        <div className="stu-rail-top">
+          <button type="button" className="stu-rail-brand" title="All documents" onClick={goHome}>
+            <img src={markUrl} alt="" className="stu-rail-mark" aria-hidden="true" />
+            <span className="stu-rail-name">
+              chiltepin <em>studio</em>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="stu-rail-hide"
+            title={'Hide sidebar (⌘\\)'}
+            aria-label="Hide sidebar"
+            onClick={() => {
+              setDrawer(false);
+              setSize((s) => ({ ...s, collapsed: true }));
+            }}
+          >
+            <IconSidebar size={14} />
+          </button>
+        </div>
 
         <label className={`stu-rail-search ${docs.length === 0 ? 'stu-rail-search-off' : ''}`}>
           <IconSearch size={13} />
@@ -209,7 +305,7 @@ export function Rail(): JSX.Element {
           <kbd>⌘K</kbd>
         </label>
 
-        <button type="button" className="stu-rail-new" onClick={() => setPickerOpen(true)}>
+        <button type="button" className="stu-rail-new" onClick={() => setNewDocOpen(true)}>
           <IconPlus size={12} />
           New doc
         </button>
@@ -268,7 +364,23 @@ export function Rail(): JSX.Element {
         </div>
       </div>
 
-      {pickerOpen && <TemplatePicker onClose={() => setPickerOpen(false)} />}
+      {/* Drag to resize; double-click resets; arrows step, Enter hides or shows. */}
+      <div
+        className="stu-rail-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuemin={RAIL_MIN}
+        aria-valuemax={RAIL_MAX}
+        aria-valuenow={railWidth(size)}
+        tabIndex={0}
+        title="Drag to resize · double-click to reset"
+        onPointerDown={startResize}
+        onDoubleClick={() => setSize({ width: RAIL_DEFAULT, collapsed: false })}
+        onKeyDown={resizeByKey}
+      />
+
+      {newDocOpen && <NewDocDialog onClose={() => setNewDocOpen(false)} />}
     </nav>
   );
 }

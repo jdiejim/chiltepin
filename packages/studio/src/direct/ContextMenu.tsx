@@ -54,9 +54,12 @@ function Panel({ items, at, depth, onPick, onClose, autoFocus }: {
     setPos({ x: left, y: top });
   }, [at.x, at.y, depth]);
 
+  // Focus once the panel is POSITIONED: until `pos` is set it is
+  // `visibility: hidden`, and a browser does not focus a hidden element — the
+  // panel would never own the keyboard (arrows, ⏎, type-ahead).
   useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+    if (autoFocus && pos !== null) ref.current?.focus();
+  }, [autoFocus, pos]);
 
   useEffect(
     () => () => {
@@ -162,8 +165,8 @@ function Panel({ items, at, depth, onPick, onClose, autoFocus }: {
 
   // A submenu that closed hands the keyboard back to this panel.
   useEffect(() => {
-    if (open === null && autoFocus) ref.current?.focus();
-  }, [open, autoFocus]);
+    if (open === null && autoFocus && pos !== null) ref.current?.focus();
+  }, [open, autoFocus, pos]);
 
   return (
     <>

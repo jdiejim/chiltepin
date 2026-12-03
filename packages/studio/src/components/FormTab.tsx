@@ -14,11 +14,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeBlockSchema, type Diagnostic, type FieldNode, type TypedSegment } from 'chiltepin-core';
 import { humanizeFieldName, newItemForList, singularize } from '../direct/paths.js';
+import { fixupNewItem } from '../direct/seedItem.js';
 import { SmartControl } from '../form/controls.js';
 import { partitionFields, resolveControl, type FieldSpec } from '../form/fieldKind.js';
 import { GridField } from '../form/GridField.js';
 import { isPristineRow, nextPrimaryField, rowEnterAction, tabOrderPaths } from '../form/keyboard.js';
-import { toDetailedValue, toSimpleValue, unionArmFor, unionObjectArm, unionObjectArms } from '../form/union.js';
+import {
+  toDetailedValue,
+  toSimpleValue,
+  unionArmFor,
+  unionHasSimpleForm,
+  unionObjectArm,
+  unionObjectArms,
+} from '../form/union.js';
 import { focusControl, focusablesIn } from '../lib/focus.js';
 
 /** A path into a YAML body. */
@@ -373,6 +381,19 @@ function UnionField({ name, node, path, value, ctx }: {
     />
   );
   if (arm === null) return control ?? <OpaqueNote ctx={ctx} />;
+  // A union of objects only (a sequence message | frame marker) has no
+  // Simple shape: "Simple" would replace `{ from, to, label }` with the bare
+  // label and lose the rest. Show the fitting arm's fields, and no toggle.
+  if (!unionHasSimpleForm(node)) {
+    if (!detailed) return <OpaqueNote ctx={ctx} />;
+    return (
+      <div className="stu-union">
+        <div className="stu-union-fields">
+          <ObjectFields node={arm} path={path} value={value} ctx={ctx} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="stu-union">
@@ -443,7 +464,22 @@ function UnionArrayField({ name, path, value, element, ctx }: {
       <button
         type="button"
         className="stu-addbtn"
-        onClick={() => ctx.commitPath([...path, items.length], '')}
+        onClick={() =>
+          ctx.commitPath(
+            [...path, items.length],
+            // A union with a scalar shape starts as an empty scalar. A union
+            // of objects only starts as the object the canvas would add: the
+            // arm the last sibling uses, with real endpoints seeded.
+            unionHasSimpleForm(element)
+              ? ''
+              : fixupNewItem(
+                  ctx.blockKind,
+                  path.join('.'),
+                  newItemForList(element, items, singularize(name)),
+                  ctx.rootData,
+                ),
+          )
+        }
       >
         + Add {singularize(name)}
       </button>

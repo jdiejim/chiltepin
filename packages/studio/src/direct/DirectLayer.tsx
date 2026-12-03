@@ -46,19 +46,26 @@ import {
   addColumnSets,
   columnIndexFromPath,
   columnSpecFor,
-  deleteColumnSets,
+  reorderColumnSets,
 } from './columnOps.js';
-import { edgeIndexFromPath, nodeIndexFromPath, specFor } from './connect.js';
+import { edgeIndexFromPath, nodeIndexFromPath, partTextField, specFor } from './connect.js';
 import { ContextMenu, type MenuAnchor } from './ContextMenu.js';
 import { cellAtPoint, type Box, type PathSet, type Placement } from './drag.js';
 import { isSequenceMessage, needsStepPrompt, sequenceStepNumber, twinIndices } from './duals.js';
 import { fadeOut, playFlip, snapshotBoxes } from './flip.js';
 import { fixupNewItem } from './seedItem.js';
 import type { DirectHost } from './host.js';
-import { isRemoveOp, menuFor, targetFor, type MenuItem } from './menu.js';
+import { addRefusalFor, deleteOpsFor, isRemoveOp, menuFor, targetFor, type MenuItem } from './menu.js';
 import { MicroEditor, type Rect } from './MicroEditor.js';
 import { groupIndexFromPath, supportsGroups, type GroupCorner } from './groupMarquee.js';
-import { capturesArrows, classifyPart, deletablePathFor, type ArrowKey } from './partSelect.js';
+import {
+  capturesArrows,
+  classifyPart,
+  deletablePathFor,
+  nudgeKeyApplies,
+  pathAfterDelete,
+  type ArrowKey,
+} from './partSelect.js';
 import { useConnect } from './useConnect.js';
 import { useSketch } from './useSketch.js';
 import { useGroupMarquee } from './useGroupMarquee.js';
@@ -365,24 +372,9 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
     // (fade-out, and the confirm popover for content the user has touched).
     onDelete: (path) => {
       const victim = deletablePathFor(host.kind, path) ?? path;
-      const run = (): void => {
-        deleteItemRef.current(victim);
-        useStudio.getState().setPartSel(null);
-      };
-      if (!needsPartDeleteConfirm(host.kind, data, victim)) {
-        run();
-        return;
-      }
       const wrap = wrapperRef.current;
       const r = wrap?.querySelector(`[data-bp="${CSS.escape(victim)}"]`)?.getBoundingClientRect();
-      useStudio.getState().requestDelete({
-        label: humanizePath(parseBlockPath(victim)),
-        anchor:
-          r !== undefined
-            ? { x: r.left + r.width / 2, y: r.bottom }
-            : { x: window.innerWidth / 2, y: window.innerHeight / 3 },
-        run,
-      });
+      confirmDeleteRef.current(victim, r);
     },
   });
   const sketchRef = useRef(sketch);
@@ -392,14 +384,14 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
    * The field ⏎ / double-click should land on for a part: a sequence step
    * <li> opens on its summary; an ARROW part (edge/transition/link/message)
    * opens on its text field (label / event) — offered by the micro-editor
-   * even when the optional field is absent from the YAML.
+   * even when the optional field is absent from the YAML; a NODE opens on its
+   * name, never on the `col` / `row` its schema lists first.
    */
   const focusFieldFor = useCallback(
     (el: Element, path: string): string | undefined => {
       if (el.closest('.seq-steps') !== null) return 'summary';
       const spec = connectRef.current.spec;
-      if (spec !== null && edgeIndexFromPath(spec, path) !== null) return spec.edgeTextField;
-      return undefined;
+      return spec !== null ? (partTextField(spec, path) ?? undefined) : undefined;
     },
     [],
   );
@@ -577,7 +569,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       // The delete popover / review dialog own the keyboard while open (this
       // capture listener registered first, so it must self-guard).
       const globalUi = useStudio.getState();
-      if (globalUi.pendingDelete !== null || globalUi.review !== null) return;
+      if (globalUi.pendingDelete !== null || globalUi.review !== null || globalUi.picker !== null || globalUi.pendingImport !== null) return;
       // The connect shape picker owns Esc while open (cancel, keep selection).
       if (e.key === 'Escape' && connectRef.current.pickerOpenRef.current === true) {
         e.preventDefault();
@@ -597,8 +589,10 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       }
       const isArrow =
         e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown';
-      // ⌥ + arrows: nudge the selected / edited / hovered part.
+      // ⌥ + arrows: nudge the selected / edited / hovered part — never while
+      // a text field has the focus (there the chord moves the caret a word).
       if (isArrow && e.altKey && !e.metaKey && !e.ctrlKey) {
+        if (!nudgeKeyApplies(e, isEditableTarget(e.target))) return;
         const path = partPath ?? editor?.path ?? hover?.path ?? null;
         if (path === null) return;
         const next = nudgePart({ wrap, host, data, path, key: e.key as ArrowKey });
@@ -689,40 +683,12 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
         if (victim === null) return;
         e.preventDefault();
         e.stopPropagation();
-        const run = (): void => {
-          // Column headers delete COMPOUND: the header plus that cell in
-          // every aligned row (one undo step); refused below the minimum.
-          const ci = columnIndexFromPath(host.kind, victim);
-          if (ci !== null) {
-            const sets = deleteColumnSets(host.kind, data, ci);
-            if (sets === null) {
-              host.notify?.('Keep at least one column');
-              return;
-            }
-            host.commitPaths(sets);
-          } else {
-            host.deletePath(parseBlockPath(victim));
-          }
-          useStudio.getState().setPartSel(null);
-        };
-        // Still-seeded items delete silently; touched content confirms
-        // (pressing ⌫ again in the popover is the fast path).
-        if (!needsPartDeleteConfirm(host.kind, data, victim)) {
-          run();
-          return;
-        }
+        // The one delete rule decides WHAT goes (the item and its dependents)
+        // and whether it may; touched content confirms first.
         const el =
           wrap.querySelector(`[data-bp="${CSS.escape(victim)}"]`) ??
           wrap.querySelector(`[data-bp="${CSS.escape(partPath)}"]`);
-        const r = el?.getBoundingClientRect();
-        useStudio.getState().requestDelete({
-          label: humanizePath(parseBlockPath(victim)),
-          anchor:
-            r !== undefined
-              ? { x: r.left + r.width / 2, y: r.bottom }
-              : { x: window.innerWidth / 2, y: window.innerHeight / 3 },
-          run,
-        });
+        confirmDeleteRef.current(victim, el?.getBoundingClientRect());
         return;
       }
       if (isArrow) {
@@ -749,6 +715,34 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
     return () => window.removeEventListener('keydown', onKey, true);
   }, [wrapperRef, host, data, partPath, editor, hover, segIndex, setPart, openEditorAt, flashTwins, focusFieldFor]);
 
+  /* ---- geometry can go stale WITHOUT a re-render: the wrapper resized (the
+          window, the rail, the add bar under the block) or something inside
+          it scrolled (a wide table's own scroll container). A tick re-runs
+          every measuring effect below, so the outline, the connector dots,
+          the arrow hit areas and the in-place chips stay on their parts. ---- */
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const wrap = wrapperRef.current;
+    if (wrap === null) return;
+    let frame = 0;
+    const bump = (): void => {
+      if (frame !== 0) return; // one re-measure per frame
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setLayoutTick((t) => t + 1);
+      });
+    };
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(bump) : null;
+    observer?.observe(wrap);
+    // Capture: `scroll` does not bubble, and the scroller is a descendant.
+    wrap.addEventListener('scroll', bump, true);
+    return () => {
+      observer?.disconnect();
+      wrap.removeEventListener('scroll', bump, true);
+      if (frame !== 0) cancelAnimationFrame(frame);
+    };
+  }, [wrapperRef]);
+
   /* ---- the selection outline follows the part across re-renders ---- */
   useLayoutEffect(() => {
     const wrap = wrapperRef.current;
@@ -769,7 +763,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
     // A selected arrow lights up its legend row too (and vice versa).
     setPartTwins(twinElsOf(wrap, partPath, el).map((t) => relRect(t, wrap)));
     setPartOnGrid(el.closest('svg')?.hasAttribute('data-grid') === true);
-  }, [partPath, html, wrapperRef, setPart]);
+  }, [partPath, html, wrapperRef, setPart, layoutTick]);
 
   /* ---- invisible wide-stroke clones of the SVG arrows (hit areas) ----
      A 1.4px path is nearly unhittable; each `path[data-bp]` gets a fat
@@ -794,7 +788,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       layers.push({ box: relRect(svg, wrap), viewBox, paths });
     }
     setHitLayers(layers);
-  }, [html, wrapperRef]);
+  }, [html, wrapperRef, layoutTick]);
 
   /* ---- while the micro-editor is open, keep ALL representations lit ---- */
   useLayoutEffect(() => {
@@ -804,7 +798,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       return;
     }
     setEditRects(twinElsOf(wrap, editor.path, null).map((el) => relRect(el, wrap)));
-  }, [editor, html, wrapperRef]);
+  }, [editor, html, wrapperRef, layoutTick]);
 
   /* ---- add-chips: measured after every render of the block's HTML ---- */
   useLayoutEffect(() => {
@@ -879,7 +873,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
         openEditorAt(want.path, el, wrap, want.focusField);
       }
     }
-  }, [html, data, wrapperRef, openEditorAt, host.kind]);
+  }, [html, data, wrapperRef, openEditorAt, host.kind, layoutTick]);
 
   /* ---- form-field linkage highlights (sheet) ---- */
   useLayoutEffect(() => {
@@ -913,7 +907,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       hits = bestEls;
     }
     setLinkRects(hits.map((el) => relRect(el, wrap)));
-  }, [linkPath, html, wrapperRef]);
+  }, [linkPath, html, wrapperRef, layoutTick]);
 
   /* ---- context menu: build from the DOM under the pointer, run picks ---- */
   const buildMenu = (el: Element | null, at: MenuAnchor): MenuItem[] => {
@@ -1027,11 +1021,14 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       if (ops.length === 1 && first !== undefined && isRemoveOp(first)) {
         armFlip(false);
         rawHost.deletePath(first.path);
-        useStudio.getState().setPartSel(null);
       } else {
         armFlip(item.fades === undefined);
         rawHost.commitPaths(ops.filter((o) => !isRemoveOp(o)) as PathSet[]);
       }
+      // An item that makes parts vanish deleted the clicked part — which the
+      // menu selected. Its index now names a neighbour (or nothing): clear
+      // the selection, whether the delete was one remove or a compound set.
+      if (item.fades !== undefined) useStudio.getState().setPartSel(null);
       if (item.then !== undefined) {
         setPart(item.then.select);
         if (item.then.edit !== undefined) {
@@ -1044,6 +1041,13 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
   };
 
   const addItem = (listPath: string): void => {
+    // A list at its maximum takes no more (the menu disables its inserts for
+    // the same reason) — say so instead of writing an item the schema rejects.
+    const full = addRefusalFor(host.kind, data, listPath);
+    if (full !== null) {
+      host.notify?.(full);
+      return;
+    }
     // Column-family kinds: adding a column appends the header AND one cell
     // to every aligned row — one compound commit, one undo step. The editor
     // opens on the new header.
@@ -1074,45 +1078,84 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
   };
 
   /**
-   * Deletes the item at `victim` — a COLUMN victim (table/statustable/
-   * matrix/journey/heatmap header) removes the header and that cell in every
-   * aligned row as one compound commit; everything else is a plain path
-   * delete. Returns false when the deletion is refused (last column).
+   * Deletes the array item at `victim` through the ONE delete rule
+   * (`deleteOpsFor` in `menu.ts`) — the same plan for Backspace, the hover ×,
+   * the micro-editor's remove button, a pen scribble and the menu: a column
+   * header takes its cell in every row, a node its edges, an actor its
+   * messages, and a delete below the list's schema minimum is refused with a
+   * toast. The parts that vanish fade out first; then ONE commit.
+   *
+   * The selection follows: gone with the victim, one index up for a later
+   * sibling (see `pathAfterDelete`). Returns false when nothing was deleted.
    */
   const deleteItemAt = (victim: string): boolean => {
-    const ci = columnIndexFromPath(host.kind, victim);
-    if (ci !== null) {
-      const sets = deleteColumnSets(host.kind, data, ci);
-      if (sets === null) {
-        host.notify?.('Keep at least one column');
-        return false;
-      }
-      host.commitPaths(sets);
-      return true;
+    const plan = deleteOpsFor(host.kind, data, victim);
+    if (plan === null) return false;
+    if (plan.refused !== undefined) {
+      host.notify?.(plan.refused);
+      return false;
     }
-    host.deletePath(parseBlockPath(victim));
+    const first = plan.ops[0];
+    const single = plan.ops.length === 1 && first !== undefined && isRemoveOp(first) ? first : null;
+    const store = useStudio.getState();
+    const sel =
+      segIndex !== undefined && store.partSel !== null && store.partSel.seg === segIndex
+        ? store.partSel.path
+        : null;
+    const nextSel = sel === null ? null : pathAfterDelete(sel, victim, single === null);
+    if (sel !== null && nextSel === null) store.setPartSel(null);
+    const commit = (): void => {
+      armFlip(false); // indices shift after a delete — no "moves"
+      if (single !== null) rawHost.deletePath(single.path);
+      else rawHost.commitPaths(plan.ops.filter((o) => !isRemoveOp(o)) as PathSet[]);
+      if (segIndex !== undefined && nextSel !== null && nextSel !== sel) {
+        useStudio.getState().setPartSel({ seg: segIndex, path: nextSel });
+      }
+    };
+    const wrap = wrapperRef.current;
+    if (wrap === null) commit();
+    else fadeOut(wrap, plan.fades, commit);
     return true;
   };
   const deleteItemRef = useRef(deleteItemAt);
   deleteItemRef.current = deleteItemAt;
 
-  const removeHovered = (e: React.MouseEvent<HTMLButtonElement>): void => {
-    if (hover === null) return;
-    const path = hover.path;
+  /**
+   * The delete flow every gesture shares: a refused delete says why (no
+   * popover), a still-seeded item goes silently, touched content confirms
+   * first — anchored at `near` (viewport rect) when the caller has one.
+   */
+  const confirmThenDelete = (victim: string, near: DOMRect | undefined): void => {
+    const plan = deleteOpsFor(host.kind, data, victim);
+    if (plan === null) return;
+    if (plan.refused !== undefined) {
+      host.notify?.(plan.refused);
+      return;
+    }
     const run = (): void => {
-      deleteItemRef.current(path);
+      deleteItemRef.current(victim);
     };
-    setHover(null);
-    if (!needsPartDeleteConfirm(host.kind, data, path)) {
+    if (!needsPartDeleteConfirm(host.kind, data, victim)) {
       run();
       return;
     }
-    const r = e.currentTarget.getBoundingClientRect();
     useStudio.getState().requestDelete({
-      label: humanizePath(parseBlockPath(path)),
-      anchor: { x: r.left + r.width / 2, y: r.bottom },
+      label: humanizePath(parseBlockPath(victim)),
+      anchor:
+        near !== undefined
+          ? { x: near.left + near.width / 2, y: near.bottom }
+          : { x: window.innerWidth / 2, y: window.innerHeight / 3 },
       run,
     });
+  };
+  const confirmDeleteRef = useRef(confirmThenDelete);
+  confirmDeleteRef.current = confirmThenDelete;
+
+  const removeHovered = (e: React.MouseEvent<HTMLButtonElement>): void => {
+    if (hover === null) return;
+    const path = hover.path;
+    setHover(null);
+    confirmThenDelete(path, e.currentTarget.getBoundingClientRect());
   };
 
   /** Opens the micro-editor on message 0 with Summary focused (step chip). */
@@ -1125,7 +1168,13 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
   };
   const stepPrompt = needsStepPrompt(host.kind, data);
 
-  const hoverIsItem = hover !== null && isItemPath(parseBlockPath(hover.path));
+  // The hover × removes the hovered ITEM — so it shows only on a part that is
+  // an array item AND deletable as itself. One cell of a column-aligned row
+  // (a table cell, a total, a matrix cell) is neither: no ×.
+  const hoverIsItem =
+    hover !== null &&
+    isItemPath(parseBlockPath(hover.path)) &&
+    deletablePathFor(host.kind, hover.path) === hover.path;
   // Chips STRADDLE the selection ring's edge (half on, half off) instead of
   // floating fully above it — at `top - 24` they landed on the section eyebrow.
   // With ~12px of clearance the chip straddles the top-left corner; tighter
@@ -1169,7 +1218,7 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
       ? ''
       : partEdgeField !== null
         ? `⏎ edit ${partEdgeField}${noteInfo !== null ? ' · n note' : ''} · ⌫`
-        : partCls.kind === 'table-cell'
+        : partCls.kind === 'table-cell' || partCls.kind === 'cell'
           ? '⏎ edit · ←↑↓→ cells'
           : partCls.kind === 'grid-group'
             ? '⏎ edit · ←↑↓→ move · drag corner → resize · ⌫'
@@ -1535,11 +1584,22 @@ export function DirectLayer({ host: rawHost, data, html, wrapperRef, segIndex, l
             path={parseBlockPath(editor.path)}
             anchor={editor.anchor}
             focusField={editor.focusField}
+            // One cell of a column-aligned row has no remove / reorder tools.
+            itemTools={deletablePathFor(host.kind, editor.path) !== null}
             onClose={() => {
               setEditor(null);
               emitTourAction('micro-close');
             }}
             onMovedTo={(p) => setPart(p)}
+            // A column header moves COMPOUND: the cell of every row goes with it.
+            onMoveItem={(delta) => {
+              const ci = columnIndexFromPath(host.kind, editor.path);
+              if (ci === null) return undefined;
+              const sets = reorderColumnSets(host.kind, data, ci, delta < 0 ? ci - 1 : ci + 2);
+              if (sets === null) return null;
+              host.commitPaths(sets);
+              return editor.path.replace(/\d+$/, String(ci + delta));
+            }}
             onRemoveItem={() => deleteItemRef.current(editor.path)}
           />
         )}

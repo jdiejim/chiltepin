@@ -9,9 +9,13 @@
  * Watching (shared helpers in `../io/watch.js`): recursive `fs.watch` on the
  * docs dir with a per-directory fallback for platforms without recursive
  * watch, plus a non-recursive watch on the project root for
- * `chiltepin.config.*`. Rebuilds are debounced
- * (150 ms) and never crash the server — a bad save shows an in-page
- * diagnostics banner instead.
+ * `chiltepin.config.*`. A config change is read again before the rebuild, so
+ * a new `colorScheme`, `richIndex`, or `docsDir` shows without a restart.
+ * Rebuilds are debounced (150 ms) and never crash the server — a bad save
+ * shows an in-page diagnostics banner instead.
+ *
+ * The server binds 127.0.0.1 only, like the studio: the docs are not for
+ * every machine on the network.
  *
  * {@link runServe}'s promise resolves only on SIGINT/SIGTERM: `bin.ts` awaits
  * `main()` and then exits, so serve must block until the user stops it.
@@ -78,8 +82,8 @@ function bannerHtml(diagnostics: readonly Diagnostic[], fatal: string | undefine
  * SIGTERM (handlers close the server first), keeping the process alive.
  */
 export async function runServe(opts: ServeOptions): Promise<void> {
-  const config = await loadConfig(opts.cwd);
-  const docsDirAbs = resolve(opts.cwd, config.docsDir);
+  let config = await loadConfig(opts.cwd);
+  let docsDirAbs = resolve(opts.cwd, config.docsDir);
 
   const state: {
     pages: ReadonlyMap<string, SitePage>;
@@ -162,27 +166,57 @@ export async function runServe(opts: ServeOptions): Promise<void> {
 
   // ── Watching ───────────────────────────────────────────────────────────────
   let debounce: NodeJS.Timeout | undefined;
+  let configChanged = false;
+  /** Why the config on disk does not load, while it does not. */
+  let configError: string | undefined;
+
+  /** Reads the config again; a new `docsDir` moves the docs watcher. */
+  const reloadConfig = async (): Promise<void> => {
+    try {
+      const next = await loadConfig(opts.cwd);
+      const nextDocs = resolve(opts.cwd, next.docsDir);
+      if (nextDocs !== docsDirAbs) {
+        docsWatcher.close();
+        docsDirAbs = nextDocs;
+        docsWatcher = createDocsWatcher(docsDirAbs, onFsEvent);
+      }
+      config = next;
+      configError = undefined;
+    } catch (err) {
+      // Keep the last config that loaded, and say why the new one did not.
+      configError = `The config file does not load: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  };
 
   const onFsEvent = (): void => {
     if (debounce !== undefined) clearTimeout(debounce);
     debounce = setTimeout(() => {
       void (async () => {
+        if (configChanged) {
+          configChanged = false;
+          await reloadConfig();
+        }
         await rebuild();
+        if (configError !== undefined) state.fatal = configError;
         docsWatcher.resync(); // fallback mode: pick up new directories
         broadcastReload();
       })();
     }, DEBOUNCE_MS);
   };
 
-  const docsWatcher = createDocsWatcher(docsDirAbs, onFsEvent);
+  let docsWatcher = createDocsWatcher(docsDirAbs, onFsEvent);
   // Config files live at the project root: watch it non-recursively and
   // filter, so files created after startup are covered too.
-  const configWatcher = createConfigWatcher(opts.cwd, onFsEvent);
+  const configWatcher = createConfigWatcher(opts.cwd, () => {
+    configChanged = true;
+    onFsEvent();
+  });
 
   // ── Listen + lifecycle ─────────────────────────────────────────────────────
   await new Promise<void>((ready, fail) => {
     server.once('error', fail);
-    server.listen(opts.port, () => {
+    // Loopback only, like the studio: never 0.0.0.0.
+    server.listen(opts.port, '127.0.0.1', () => {
       server.removeListener('error', fail);
       ready();
     });

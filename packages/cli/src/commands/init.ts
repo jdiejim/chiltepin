@@ -12,14 +12,15 @@
 
 import { cp, mkdir, readFile } from 'node:fs/promises';
 import { existsSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findConfig, loadConfig } from '../io/config.js';
 
 /**
  * The skill's reference files, in stitch order (hub first, then the block
- * families, recipes, and the authoring guidance). `chiltepin skill`
- * and the MCP embed concatenate exactly this list; the on-disk folder may
- * carry more (the worked derivations), which stay out of the single-file form.
+ * families, the outline method, and the authoring guidance). `chiltepin skill`
+ * and the MCP embed concatenate exactly this list, which is every reference
+ * file the skill has: the single-file form is the whole skill.
  *
  * This is the one list of skill reference files the CLI stitches for `chiltepin skill`.
  */
@@ -37,7 +38,7 @@ export const SKILL_REFERENCE_FILES: readonly string[] = [
   'reference/blocks/algorithms.md',
   'reference/blocks/agentic.md',
   'reference/blocks/quality.md',
-  'reference/recipes.md',
+  'reference/outline.md',
   'reference/kit.md',
   'reference/patterns.md',
   'reference/patterns-design.md',
@@ -47,6 +48,7 @@ export const SKILL_REFERENCE_FILES: readonly string[] = [
   'reference/system-design.md',
   'reference/c4.md',
   'reference/decks.md',
+  'reference/layouts.md',
   'reference/intake.md',
   'reference/organizing.md',
   'reference/style-ste.md',
@@ -113,24 +115,11 @@ export function skillDir(): string {
  */
 export async function stitchSkill(srcRoot: string = skillDir()): Promise<string> {
   const parts = await Promise.all(SKILL_FILES.map((f) => readFile(resolve(srcRoot, f), 'utf8')));
-  return (
-    (parts.map((p) => p.trimEnd()).join('\n\n---\n\n') + '\n').replaceAll(
-      'live beside this file — read them on demand',
-      'are included in full below — read them on demand',
-    ) + DERIVATIONS_NOTE
+  return (parts.map((p) => p.trimEnd()).join('\n\n---\n\n') + '\n').replaceAll(
+    'live beside this file — read them on demand',
+    'are included in full below — read them on demand',
   );
 }
-
-/**
- * The single-file form leaves out the worked derivations (reasoning examples,
- * kept out on purpose so the prompt stays small). The hub's table still names
- * `reference/derivations/*.md`, so the stitched form says where they are.
- */
-export const DERIVATIONS_NOTE =
-  '\n---\n\n## Not in this file: the worked derivations\n\n' +
-  'The worked derivations (`reference/derivations/*.md`) are repo-only. This single file does not include them. ' +
-  'Read them at https://github.com/jdiejim/chiltepin/tree/main/skills/chiltepin/reference/derivations, ' +
-  'or install the full skill with `npx skills add jdiejim/chiltepin -y`.\n';
 
 interface InitOptions {
   readonly cwd: string;
@@ -147,20 +136,40 @@ export interface InitResult {
  * Scaffolds a Chiltepin project into `cwd`: the config and the two starter
  * docs. Existing files are skipped unless `force: true`. Returns the
  * created/skipped relative paths for reporting.
+ *
+ * A project that already has a config under another name
+ * (`chiltepin.config.yml`, a legacy `avodado.config.*`) keeps it: a new
+ * `chiltepin.config.json` would load first and replace its settings. The
+ * starter docs go into the docs folder the project's config names.
  */
 export async function runInit(opts: InitOptions): Promise<InitResult> {
   const srcRoot = templatesDir();
   const created: string[] = [];
   const skipped: string[] = [];
+  const existing = findConfig(opts.cwd);
+  let docsDir = 'docs';
   for (const rel of BASE_FILES) {
-    const dst = join(opts.cwd, rel);
-    if (existsSync(dst) && opts.force !== true) {
-      skipped.push(rel);
-      continue;
+    const isConfig = !rel.startsWith('docs/');
+    // The config comes first in BASE_FILES, so the docs folder is known
+    // before the first starter doc is placed.
+    const target = isConfig ? rel : posix.join(docsDir.replace(/\\/g, '/'), rel.slice('docs/'.length));
+    const dst = resolve(opts.cwd, target);
+    if (isConfig && existing !== undefined && existing !== rel) {
+      skipped.push(existing); // the config the project already has
+    } else if (existsSync(dst) && opts.force !== true) {
+      skipped.push(target);
+    } else {
+      await mkdir(dirname(dst), { recursive: true });
+      await cp(resolve(srcRoot, rel), dst);
+      created.push(target);
     }
-    await mkdir(dirname(dst), { recursive: true });
-    await cp(resolve(srcRoot, rel), dst);
-    created.push(rel);
+    if (isConfig) {
+      try {
+        docsDir = (await loadConfig(opts.cwd)).docsDir;
+      } catch {
+        /* a config that does not load: keep the default folder */
+      }
+    }
   }
   return { created, skipped };
 }

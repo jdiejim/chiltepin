@@ -23,16 +23,17 @@ name is not kebab-case or a doc sits deeper than one group level.
 
 Readers arrive with one of four needs, and a page that serves two of them
 serves neither (the Diátaxis split, used by Canonical, Python, and
-Cloudflare). Keep each doc to one kind. `meta.tag` takes one list
-(`writing.md`): these four, plus `Design doc`, `ADR`, `Runbook`,
-`Postmortem`, and `Spec`.
+Cloudflare). Keep each doc to one kind. `meta.tag` takes the user's own
+name for the doc, or one of these four (`writing.md`). The kind tells you
+how the reader uses the page. It never gives you the sections: those come
+from the request (`outline.md`).
 
-| Kind | Reader need | Typical blocks |
+| Kind | Reader need | Headings |
 | --- | --- | --- |
-| Tutorial | learn by doing, start to finish | `steps`, `code`, `callout` |
-| How-to | get one task done now | `steps`, `flow`, `checklist` items, `table` |
-| Reference | look a fact up | `endpoint`, `table`, `erd`, `spec`, `glossary` |
-| Explanation | understand why it is this way | `c4`, `sequence`, `options`, `scqa`, `timeline` |
+| Tutorial | learn by doing, start to finish | tasks, in the order the learner does them |
+| How-to | get one task done now | tasks: the trigger, the action, the proof it worked |
+| Reference | look a fact up | the names the reader searches for |
+| Explanation | understand why it is this way | claims that make the argument |
 
 A runbook is a how-to with its own tag. An architecture overview is an explanation. An API
 doc is a reference; its "getting started" section is a tutorial and wants

@@ -4,7 +4,31 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { isEditableTarget, shouldOpenSlash } from './dom.js';
+import {
+  isEditableTarget,
+  isToolbarTarget,
+  overlayOwnsKeys,
+  shouldEditOnEnter,
+  shouldOpenSlash,
+} from './dom.js';
+
+/**
+ * A stand-in element whose `closest()` answers for the selectors listed in
+ * `matches` — itself or an ancestor would match them in a real DOM.
+ */
+function el(...matches: string[]): EventTarget {
+  return {
+    tagName: 'DIV',
+    isContentEditable: false,
+    closest: (selector: string) =>
+      selector
+        .split(',')
+        .map((s) => s.trim())
+        .some((s) => matches.includes(s))
+        ? {}
+        : null,
+  } as unknown as EventTarget;
+}
 
 const input = { tagName: 'INPUT' } as unknown as EventTarget;
 const textarea = { tagName: 'TEXTAREA' } as unknown as EventTarget;
@@ -23,6 +47,69 @@ describe('isEditableTarget', () => {
   it('passes plain elements and null through', () => {
     expect(isEditableTarget(div)).toBe(false);
     expect(isEditableTarget(null)).toBe(false);
+  });
+});
+
+describe('overlayOwnsKeys', () => {
+  const none = { pendingDelete: null, review: null, picker: null, pendingImport: null };
+
+  it('is false with no overlay up', () => {
+    expect(overlayOwnsKeys(none)).toBe(false);
+  });
+
+  it('is true for each of the four overlays', () => {
+    expect(overlayOwnsKeys({ ...none, pendingDelete: { label: 'x' } })).toBe(true);
+    expect(overlayOwnsKeys({ ...none, review: 'save' })).toBe(true);
+    expect(overlayOwnsKeys({ ...none, picker: { view: 'browse' } })).toBe(true);
+    expect(overlayOwnsKeys({ ...none, pendingImport: { title: 'x' } })).toBe(true);
+  });
+});
+
+describe('shouldEditOnEnter', () => {
+  const enter = { key: 'Enter', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+  it('opens the editor on a bare ⏎ over the canvas', () => {
+    expect(shouldEditOnEnter({ ...enter, target: div }, false)).toBe(true);
+    expect(shouldEditOnEnter({ ...enter, target: el() }, false)).toBe(true);
+    expect(shouldEditOnEnter({ ...enter, target: null }, false)).toBe(true);
+  });
+
+  it('leaves ⏎ to a focused button — the delete popover’s Cancel, a library card', () => {
+    expect(shouldEditOnEnter({ ...enter, target: el('button') }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, target: el('a[href]') }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, target: el('[role="menuitem"]') }, false)).toBe(false);
+  });
+
+  it('leaves ⏎ to whatever is inside a dialog or popover', () => {
+    expect(shouldEditOnEnter({ ...enter, target: el('[role="dialog"]') }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, target: el('[role="alertdialog"]') }, false)).toBe(false);
+  });
+
+  it('stands down while an overlay owns the keyboard, wherever focus is', () => {
+    expect(shouldEditOnEnter({ ...enter, target: div }, true)).toBe(false);
+  });
+
+  it('never fires while typing in a field', () => {
+    expect(shouldEditOnEnter({ ...enter, target: input }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, target: textarea }, false)).toBe(false);
+  });
+
+  it('ignores other keys and modified ⏎', () => {
+    expect(shouldEditOnEnter({ ...enter, key: 'a', target: div }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, metaKey: true, target: div }, false)).toBe(false);
+    expect(shouldEditOnEnter({ ...enter, shiftKey: true, target: div }, false)).toBe(false);
+  });
+});
+
+describe('isToolbarTarget', () => {
+  it('is true for a click on the block toolbar or anything inside it', () => {
+    expect(isToolbarTarget(el('.stu-blocktools'))).toBe(true);
+  });
+
+  it('is false for a click on the block itself', () => {
+    expect(isToolbarTarget(el())).toBe(false);
+    expect(isToolbarTarget(div)).toBe(false);
+    expect(isToolbarTarget(null)).toBe(false);
   });
 });
 

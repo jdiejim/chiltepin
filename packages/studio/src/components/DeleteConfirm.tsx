@@ -3,11 +3,14 @@
  * toolbar 🗑, block/part ⌫, hover ×) — NOT a modal. Cancel is focused (safe
  * default); Delete is the danger button. Pressing ⌫ again confirms (the
  * double-tap fast path for keyboard users), Esc or an outside click cancels.
+ * ⏎ activates whichever button holds focus. Which key does what is decided
+ * in `confirmKeyAction` (⌫ typed into a field is never a confirmation).
  * Trigger sites decide destructiveness via `lib/confirmDelete.ts` and arm
  * `store.pendingDelete` with the deletion closure.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { confirmKeyAction } from '../lib/confirmDelete.js';
 import { useStudio } from '../state/store.js';
 
 const EDGE = 8;
@@ -45,16 +48,13 @@ export function DeleteConfirm(): JSX.Element | null {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        cancelDelete();
-      } else if (e.key === 'Backspace' || e.key === 'Delete') {
-        // Double-tap ⌫: the second press confirms.
-        e.preventDefault();
-        e.stopPropagation();
-        confirmDelete();
-      }
+      const action = confirmKeyAction(e);
+      if (action === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Double-tap ⌫: the second press confirms.
+      if (action === 'confirm') confirmDelete();
+      else cancelDelete();
     };
     const onDown = (e: MouseEvent): void => {
       if (popRef.current !== null && !popRef.current.contains(e.target as Node)) cancelDelete();

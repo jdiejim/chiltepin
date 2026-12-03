@@ -13,6 +13,7 @@
 import { escapeHtml } from '../escape.js';
 import { cloudGlyph, hasGlyph } from './glyphs.js';
 import { hueInk, hueTint, type Hue } from './hues.js';
+import { wordTable } from '../wordTable.js';
 
 /**
  * The AI kit — the parts an AI system is built from, so a `block` (any preset)
@@ -115,7 +116,8 @@ export interface NodeSkin {
   readonly hue?: Hue;
 }
 
-const SKIN: Record<string, NodeSkin> = {};
+// Keyed by the `kind` an author types: no prototype, so `kind: constructor` is an unknown kind.
+const SKIN: Record<string, NodeSkin> = wordTable({});
 const def = (kinds: readonly string[], skin: NodeSkin): void => {
   for (const k of kinds) SKIN[k] = skin;
 };

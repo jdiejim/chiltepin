@@ -8,6 +8,7 @@
  */
 
 import { z } from 'zod';
+import { own } from '../own.js';
 import { blockSchemas } from './schemas.js';
 import type { BlockType } from '../types.js';
 
@@ -65,7 +66,7 @@ function walk(schema: z.ZodTypeAny, path: ReadonlyArray<string | number>): z.Zod
       cur = cur.element as z.ZodTypeAny;
     } else {
       if (!(cur instanceof z.ZodObject)) return undefined;
-      const next = (cur.shape as Record<string, z.ZodTypeAny>)[seg];
+      const next = own(cur.shape as Record<string, z.ZodTypeAny>, seg);
       if (next === undefined) return undefined;
       cur = next;
     }

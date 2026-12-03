@@ -6,8 +6,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { replaceProse, BLOCK_LABELS, type Segment } from 'chiltepin-core';
+import { BLOCK_LABELS, type Segment } from 'chiltepin-core';
 import {
+  commitProseEdit,
   deleteSegment,
   duplicateSegment,
   moveSegmentDown,
@@ -18,7 +19,7 @@ import { dropGapIndex, isFileDrag } from '../lib/importFile.js';
 import { DirectLayer } from '../direct/DirectLayer.js';
 import { canvasHost } from '../direct/host.js';
 import { needsBlockDeleteConfirm } from '../lib/confirmDelete.js';
-import { isEditableTarget } from '../lib/dom.js';
+import { isToolbarTarget, overlayOwnsKeys, shouldEditOnEnter } from '../lib/dom.js';
 import { levelsBySegment } from '../lib/segDiagnostics.js';
 import { slashUsed } from '../lib/prefs.js';
 import { segmentLabel } from '../state/changes.js';
@@ -106,14 +107,13 @@ function FileDropZone({ minIndex }: { minIndex: number }): JSX.Element | null {
       reset();
       const file = e.dataTransfer?.files[0];
       if (file === undefined) return;
-      const rects = Array.from(document.querySelectorAll('[data-seg]'))
-        .map((el) => ({ el, index: Number(el.getAttribute('data-seg')) }))
-        .sort((a, b) => a.index - b.index)
-        .map(({ el }) => {
-          const r = el.getBoundingClientRect();
-          return { top: r.top, bottom: r.bottom };
-        });
-      void importFileAt(file, dropGapIndex(e.clientY, rects, minIndex));
+      // Each shell keeps its segment index: the meta cover has no shell, so
+      // the list does not start at 0 and position alone would be off by one.
+      const shells = Array.from(document.querySelectorAll('[data-seg]')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { index: Number(el.getAttribute('data-seg')), top: r.top, bottom: r.bottom };
+      });
+      void importFileAt(file, dropGapIndex(e.clientY, shells, minIndex));
     };
     window.addEventListener('dragenter', onEnter);
     window.addEventListener('dragover', onOver);
@@ -207,7 +207,17 @@ function ProseEditor({ index, text, onDone }: {
 }): JSX.Element {
   const [value, setValue] = useState(text);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const applyOp = useStudio((s) => s.applyOp);
+  /** The paragraph as it was when editing began — what the commit replaces. */
+  const initial = useRef(text);
+  const setProseDirty = useStudio((s) => s.setProseDirty);
+
+  // While the draft differs, the store holds external changes back (this
+  // editor addresses its paragraph by index). Unmounting releases the hold.
+  const dirty = value !== initial.current;
+  useEffect(() => {
+    setProseDirty(dirty);
+  }, [dirty, setProseDirty]);
+  useEffect(() => () => setProseDirty(false), [setProseDirty]);
 
   useEffect(() => {
     const el = ref.current;
@@ -219,9 +229,10 @@ function ProseEditor({ index, text, onDone }: {
     }
   }, []);
 
+  // A refused commit keeps the editor open: the text was not written, and
+  // closing would be the only way left to lose it.
   const commit = (): void => {
-    if (value !== text) applyOp((src, doc) => replaceProse(src, doc, index, value));
-    onDone();
+    if (commitProseEdit(index, initial.current, value)) onDone();
   };
 
   return (
@@ -412,12 +423,19 @@ function SegmentShell({ index, count, seg, html, metaFirst, levels }: {
     });
   };
 
-  // Keyboard: ⏎ on the selected block opens its editor (prose edits in place).
+  // A shell is keyed by index, so `editing` can outlive its paragraph when
+  // the document changes under it. No paragraph, no editor: without this the
+  // block that took the index would sit toolbar-less and deaf to clicks.
+  useEffect(() => {
+    if (editing && !isProse) setEditing(false);
+  }, [editing, isProse]);
+
+  // Keyboard: ⏎ on the selected block opens its editor (prose edits in place)
+  // — unless an overlay owns the keyboard or ⏎ belongs to a focused control.
   useEffect(() => {
     if (!selected || sheetOpen || editing) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (isEditableTarget(e.target)) return;
+      if (!shouldEditOnEnter(e, overlayOwnsKeys(useStudio.getState()))) return;
       e.preventDefault();
       startEdit();
     };
@@ -430,8 +448,10 @@ function SegmentShell({ index, count, seg, html, metaFirst, levels }: {
     if (anchor !== null) e.preventDefault();
     if (editing) return;
     select(index);
-    // Prose is Notion-text: a click drops straight into in-place editing.
-    if (isProse) setEditing(true);
+    // Prose is Notion-text: a click drops straight into in-place editing —
+    // a click on its TEXT. The toolbar acts on the block: starting the editor
+    // here would unmount the toolbar before its button's own click ran.
+    if (isProse && !isToolbarTarget(e.target)) setEditing(true);
   };
 
   const onContextMenu = (e: React.MouseEvent): void => {

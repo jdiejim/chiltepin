@@ -37,7 +37,10 @@ Score each document from 1 (poor) to 5 (excellent) on:
   eye; labels sit on their own arrow; no line runs through a box or on top of
   another line; the drawing answers its heading's question at a glance.
 - **structure fit** — the document's shape follows this request's questions;
-  it does not look like a fixed template that would fit any request.
+  it does not look like a fixed template that would fit any request. When
+  the request names sections or an order, the document keeps them. A section
+  that exists only because documents of this kind usually have one ("Context",
+  "Goals", "Consequences") scores low.
 - **substance** — every sentence and block carries a fact, decision, or
   consequence; no filler, no restating a diagram in prose, no generic
   placeholders. A sentence about the request itself ("The request names no

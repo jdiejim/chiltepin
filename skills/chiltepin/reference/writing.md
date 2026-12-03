@@ -50,7 +50,11 @@ up to 65 ms, and the model's 40 ms deadline sets the critical path.
 - At most half the headings are questions. A question heading must be one
   the reader asks, and the section must answer it in its first sentence.
 - Read only the headings in order. They must make the argument without the
-  body. If they could sit on another doc, they are a template.
+  body. If they could sit on another doc, they are a template: build the
+  outline again from the request (`outline.md`).
+- Never use a slot name as a heading: "Context", "Background", "Overview",
+  "Goals", "Consequences", "Summary". Write the claim that the section
+  proves.
 - A heading never names the block type ("Sequence", "Flow").
 - Open each section with a sentence that links it to the previous one.
 
@@ -73,15 +77,16 @@ the `lede`. Do not add a `prose` block and raw `##` headings for the same idea.
 |---|---|
 | `title` | what the doc is, in the user's domain language; the user's name for it when given |
 | `subtitle` | the answer in one line |
-| `tag` | the kind of doc, from one list: `Explanation`, `How-to`, `Reference`, `Tutorial`, `Design doc`, `ADR`, `Runbook`, `Postmortem`, `Spec` |
+| `tag` | what the user calls the doc (`Design doc`, `Runbook`, `Notes`); when they give no name, its use: `Explanation`, `How-to`, `Reference`, `Tutorial`. The tag is a label. It never sets the outline |
 | `status` | `draft`, `proposal`, `review`, `accepted`, `superseded`, `deprecated`, or `example` |
 | `owners` · `reviewers` | the people or teams the request names; never invented names |
 | `updated` · `version` | the date of the last real change; the version the doc describes |
 
-An ADR keeps its status in `status` and its decision date in `updated`. A
-superseding ADR links the old one in its first sentence; the old one gets
-`status: superseded`. Match the user's register: "quick notes on auth" is
-not an "Authn & Authz Architecture Specification".
+A decision record keeps its status in `status` and its decision date in
+`updated`. A doc that supersedes another links the old one in its first
+sentence; the old one gets `status: superseded`. Match the user's
+register: "quick notes on auth" is not an "Authn & Authz Architecture
+Specification".
 
 ## Links and references
 
@@ -177,7 +182,7 @@ contains:
 | `#` (hash) | Starts a comment. | `label: "POST /orders #idempotent"` |
 | Leading `*` `&` `!` `\|` `>` `%` `@` `` ` `` | YAML anchor / tag / fold characters. | Quote the whole value. |
 | Leading `-` + space | Looks like a list item. | Quote. |
-| Numeric-looking (`0`, `02`, `1e3`) | Parsed as a number; fails `string` schemas. | `delta: "0"`, `version: "1.0"` |
+| Numeric-looking (`02`, `1.10`, `1e3`) | A text field keeps the spelling (`id: 02`, `version: 1.0`). A field that takes text or a number (a table cell, a `stats` value) takes the number, so `1.10` shows as 1.1. | Quote it there: `"1.10"` |
 | `yes` / `no` / `true` / `false` / `null` | YAML 1.1 booleans. | Quote. |
 | Empty | Parsed as null. | `name: ""` |
 

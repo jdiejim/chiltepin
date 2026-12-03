@@ -29,7 +29,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '../state/store.js';
 import { nodeLabel, specFor, type ConnectSpec } from './connect.js';
-import { cellAtPoint, cellBox, type Box, type Placement } from './drag.js';
+import { cellAtPoint, cellBox, cellTaken, type Box, type OccupiedCell, type Placement } from './drag.js';
 import { prefersReducedMotion } from './flip.js';
 import type { DirectHost } from './host.js';
 import {
@@ -221,6 +221,18 @@ export function useSketch(args: {
       return out;
     };
 
+    /** The cells the nodes hold now (renderer attrs) — a drawn node never lands on one. */
+    const occupied = (): OccupiedCell[] => {
+      const out: OccupiedCell[] = [];
+      idsOf(spec, live.current.data).forEach((_, i) => {
+        const el = wrap.querySelector(`[data-bp="${CSS.escape(`${spec.nodesField}.${i}`)}"]`);
+        const col = el !== null ? numAttr(el, 'data-col') : null;
+        const row = el !== null ? numAttr(el, 'data-row') : null;
+        if (el !== null && col !== null && row !== null) out.push({ col, row, w: numAttr(el, 'data-w') ?? 1 });
+      });
+      return out;
+    };
+
     /** The grid cell under a wrapper-relative point. */
     const cellAt = (s: Session, p: Pt): Placement => {
       const geom = s.geom;
@@ -294,6 +306,17 @@ export function useSketch(args: {
       const from = hitAt(first);
       const to = hitAt(last);
       const under = hitAt(centre);
+      // A stroke that would create a node (a closed shape, an ambiguous read,
+      // a line into empty space) on a cell a node already holds: two nodes in
+      // one cell draw on top of each other, and which one the user meant is a
+      // guess. Say so and commit nothing. (A scribble deletes; a line between
+      // two nodes connects — neither creates a node.)
+      const createsNode = rec.shape !== 'scribble' && !(rec.shape === 'line' && (from === null || to !== null));
+      if (createsNode && cellTaken(occupied(), cell.col, cell.row)) {
+        h.notify?.('That cell already holds a node — draw in an empty cell');
+        clearTrail();
+        return;
+      }
       const result = sketchToOps(rec.shape, host.kind, cell, {
         data: d,
         placements: placements(),

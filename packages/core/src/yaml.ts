@@ -3,11 +3,38 @@
  * YAML parse covers both the YAML and JSON cases described in the format spec.
  */
 
-import { parse as yamlParse, parseDocument, LineCounter, isNode } from 'yaml';
+import {
+  parseDocument,
+  LineCounter,
+  isCollection,
+  isDocument,
+  isNode,
+  isScalar,
+  Scalar,
+  type ParseOptions,
+  type DocumentOptions,
+  type SchemaOptions,
+} from 'yaml';
+
+/**
+ * How the author spelled the plain scalar at a data path, when YAML read it
+ * as a number or a boolean: `01`, `3.10`, `1.0`, `True`. `undefined` for any
+ * other value (a string, a quoted scalar, a collection, a missing path).
+ *
+ * YAML keeps the value and drops the spelling: `id: 01` is the number 1 and
+ * `tech: 3.10` is 3.1. At a position whose schema is a string, the spelling
+ * IS the value, so the normalize step asks for it here.
+ */
+export type ScalarSource = (path: ReadonlyArray<string | number>) => string | undefined;
 
 /** Result of parsing a block body. */
 export type YamlParseResult =
-  | { readonly ok: true; readonly data: unknown }
+  | {
+      readonly ok: true;
+      readonly data: unknown;
+      /** The source spelling of number and boolean scalars; absent for a non-YAML body. */
+      readonly sourceAt?: ScalarSource;
+    }
   | {
       readonly ok: false;
       readonly message: string;
@@ -30,17 +57,50 @@ interface YamlError extends Error {
  *   optional body-relative `line` / `column`.
  */
 export function parseBlockBody(raw: string): YamlParseResult {
-  try {
-    const data = yamlParse(raw) as unknown;
-    return { ok: true, data };
-  } catch (err) {
-    const e = err as YamlError;
+  const failure = (e: YamlError): YamlParseResult => {
     const pos = e.linePos?.[0];
     if (pos !== undefined) {
       return { ok: false, message: e.message, line: pos.line, column: pos.col };
     }
     return { ok: false, message: e.message };
+  };
+  try {
+    // One parse gives the data and the nodes the spelling is read from.
+    // (`yaml.parse` is this same call followed by `toJS`.)
+    const doc = parseDocument(raw);
+    const first = doc.errors[0] as YamlError | undefined;
+    if (first !== undefined) return failure(first);
+    return { ok: true, data: doc.toJS() as unknown, sourceAt: scalarSourceOf(doc) };
+  } catch (err) {
+    return failure(err as YamlError);
   }
+}
+
+/** The source text of `node` when it is a plain scalar that YAML read as a number or a boolean. */
+function plainSpelling(node: unknown): string | undefined {
+  if (!isScalar(node)) return undefined;
+  // A quoted or block scalar is a string already; an explicit tag is the author's own typing.
+  if (node.type !== undefined && node.type !== Scalar.PLAIN) return undefined;
+  if (node.tag !== undefined) return undefined;
+  if (typeof node.value !== 'number' && typeof node.value !== 'boolean') return undefined;
+  return typeof node.source === 'string' && node.source !== '' ? node.source : undefined;
+}
+
+/**
+ * A {@link ScalarSource} over a parsed YAML document or node: paths are
+ * relative to that root. An edit op uses it on a list item's node, so the
+ * item's canonical value at edit time equals the one the parser produced.
+ *
+ * @param root - A YAML `Document`, a collection node, or a scalar node.
+ */
+export function scalarSourceOf(root: unknown): ScalarSource {
+  return (path) => {
+    if (isDocument(root)) {
+      return plainSpelling(path.length === 0 ? root.contents : root.getIn(path, true));
+    }
+    if (path.length === 0) return plainSpelling(root);
+    return isCollection(root) ? plainSpelling(root.getIn(path, true)) : undefined;
+  };
 }
 
 /** A resolved source position within a block body (1-based line/column). */
@@ -99,3 +159,62 @@ export function locateYamlPath(
   if (endPos.line === startPos.line) loc.endColumn = endPos.col;
   return loc;
 }
+
+/** A YAML tag, as far as the spelling wrapper reads it. */
+interface PlainTag {
+  readonly tag: string;
+  readonly default?: boolean | 'key';
+  readonly test?: RegExp;
+  readonly resolve?: (str: string, onError: (message: string) => void, options: object) => unknown;
+  readonly stringify?: (item: Scalar, ...rest: never[]) => string;
+}
+
+const NUMBER_TAGS: ReadonlySet<string> = new Set(['tag:yaml.org,2002:int', 'tag:yaml.org,2002:float']);
+
+/**
+ * Wraps the number tags of a schema so a number scalar that still holds the
+ * value its source text spells is written back as that text.
+ *
+ * The YAML library writes a number from its value: `id: 01` goes back as
+ * `id: 1`, `1e3` as `1e+3`. That was harmless while both spellings read the
+ * same; now that a string field keeps `01`, an edit to another line would
+ * change this id. (The library already does this for `True` / `FALSE`.)
+ *
+ * A scalar whose value an edit replaced no longer matches its old source, so
+ * it takes the library's own spelling.
+ */
+function keepNumberSpelling(tags: readonly PlainTag[]): PlainTag[] {
+  const resolvePlain = (source: string): unknown => {
+    const tag = tags.find((t) => t.default === true && t.test?.test(source) === true);
+    if (tag?.resolve === undefined) return undefined;
+    try {
+      const resolved = tag.resolve(source, () => undefined, {});
+      return isScalar(resolved) ? resolved.value : resolved;
+    } catch {
+      return undefined;
+    }
+  };
+  return tags.map((tag) => {
+    const stringify = tag.stringify;
+    if (!NUMBER_TAGS.has(tag.tag) || stringify === undefined) return tag;
+    return {
+      ...tag,
+      stringify(item: Scalar, ...rest: never[]): string {
+        const source = item.source;
+        const plain = item.type === undefined || item.type === Scalar.PLAIN;
+        if (plain && typeof source === 'string' && source !== '' && typeof item.value === 'number') {
+          if (Object.is(resolvePlain(source), item.value)) return source;
+        }
+        return stringify(item, ...rest);
+      },
+    };
+  });
+}
+
+/**
+ * Parse options for a YAML body that an edit op writes back: a number
+ * scalar the edit does not touch keeps its spelling (`01`, `1e3`, `0x1F`).
+ */
+export const KEEP_SPELLING: ParseOptions & DocumentOptions & SchemaOptions = {
+  customTags: ((tags: readonly PlainTag[]) => keepNumberSpelling(tags)) as unknown as NonNullable<SchemaOptions['customTags']>,
+};

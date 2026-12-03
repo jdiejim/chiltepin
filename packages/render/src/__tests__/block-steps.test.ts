@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderBlock, edgeAnchorRect } from '../blocks/blockGraph.js';
 import { edgeLabelLayer } from '../svg/edgeSteps.js';
+import { globalDefsSvg } from '../svg/defs.js';
 import { nodeSkin } from '../svg/blockStyle.js';
 import { renderCluster } from '../blocks/cluster.js';
 
@@ -191,8 +192,10 @@ describe('named request paths', () => {
     expect(html).toMatch(/<path d="[^"]+" fill="none" stroke="var\(--hue-blue\)"[^>]*marker-end="url\(#skPath-blue\)" data-bp="edges\.1"\/>/);
     // The second path takes amber; a dashed edge keeps its dash and gets the open head.
     expect(html).toMatch(/stroke="var\(--hue-amber\)" stroke-width="1\.5" stroke-dasharray="5 4" marker-end="url\(#skPathOpen-amber\)" data-bp="edges\.2"/);
-    expect(html).toContain('<marker id="skPath-blue"');
-    expect(html).toContain('<marker id="skPathOpen-amber"');
+    // The heads are shared defs (svg/defs.ts), never a copy inside the drawing.
+    expect(html).not.toContain('<marker');
+    expect(globalDefsSvg()).toContain('<marker id="skPath-blue"');
+    expect(globalDefsSvg()).toContain('<marker id="skPathOpen-amber"');
     expect(badges(labelGroup(html, 0))[0]?.cls).toBe(' c-blue');
     expect(badges(labelGroup(html, 2))[0]?.stroke).toBe('var(--hue-amber)');
   });

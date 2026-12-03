@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { createConfigWatcher, type ConfigWatcher } from '../io/watch.js';
+import { createConfigWatcher, createDocsWatcher, type ConfigWatcher } from '../io/watch.js';
 
 const roots: string[] = [];
 const watchers: ConfigWatcher[] = [];
@@ -49,7 +49,7 @@ async function triggerAndWait(
     }
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error(`${label}: no config-watcher event within 8s`);
+  throw new Error(`${label}: no watcher event within 8s`);
 }
 
 describe('createConfigWatcher', () => {
@@ -81,6 +81,70 @@ describe('createConfigWatcher', () => {
     const base = join(tmpdir(), `chiltepin-watch-${randomBytes(6).toString('hex')}`);
     roots.push(base);
     const w = createConfigWatcher(join(base, 'nope'), () => {});
+    w.close(); // no throw
+  });
+});
+
+describe('createDocsWatcher', () => {
+  it('waits for a docs folder that does not exist yet, then reports it and what changes in it', async () => {
+    const { cwd } = scaffold();
+    const docs = join(cwd, 'docs');
+    const events: Array<string | undefined> = [];
+    watchers.push(createDocsWatcher(docs, (p) => events.push(p)));
+
+    // The folder appears (a first save from the studio, or `chiltepin init`).
+    // That moment is one event with no path: the files in it made no event.
+    // Each re-fire makes the folder again, so one creation lands after the
+    // watcher armed.
+    await triggerAndWait(
+      () => events.length,
+      0,
+      () => {
+        rmSync(docs, { recursive: true, force: true });
+        mkdirSync(docs, { recursive: true });
+        writeFileSync(join(docs, 'first.md'), 'one\n');
+      },
+      'docs folder created',
+    );
+    expect(events[0]).toBeUndefined();
+
+    // From here on it is a normal watch.
+    const before = events.length;
+    let n = 0;
+    await triggerAndWait(
+      () => events.length,
+      before,
+      () => writeFileSync(join(docs, 'second.md'), `two ${String((n += 1))}\n`),
+      'write in the new docs folder',
+    );
+    expect(events.slice(before).some((p) => p === undefined || p.endsWith('second.md'))).toBe(true);
+  }, 20_000);
+
+  it('resync starts the watch when nothing saw the folder appear', async () => {
+    const { cwd } = scaffold();
+    // Two levels down: the parent does not exist, so there is nothing to wait on.
+    const docs = join(cwd, 'a', 'docs');
+    const events: Array<string | undefined> = [];
+    const w = createDocsWatcher(docs, (p) => events.push(p));
+    watchers.push(w);
+    mkdirSync(docs, { recursive: true });
+    w.resync();
+    expect(events).toEqual([undefined]); // the start is reported at once
+
+    let n = 0;
+    await triggerAndWait(
+      () => events.length,
+      1,
+      () => writeFileSync(join(docs, 'doc.md'), `x ${String((n += 1))}\n`),
+      'write after resync',
+    );
+  }, 20_000);
+
+  it('is closeable when the folder never appears', () => {
+    const base = join(tmpdir(), `chiltepin-watch-${randomBytes(6).toString('hex')}`);
+    roots.push(base);
+    const w = createDocsWatcher(join(base, 'nope', 'docs'), () => {});
+    w.resync(); // nothing to start
     w.close(); // no throw
   });
 });
