@@ -1,5 +1,128 @@
 # chiltepin
 
+## 0.49.0
+
+### Minor Changes
+
+- 45cf611: New block: `exhibit`, a composed slide. It puts panels on a grid, and each panel holds one primitive: cards in a stack, row, grid, or chain; a matrix of `rows` with spanning heads and side notes; phase `columns`; a `hub`; `text`; a `list`; a nested sub-grid of `panels`; or any other block, drawn by its own renderer. Arrow panels and bracket rails join the panels. A `legend` declares the categories that cards name with `cat`, so every colour on the board has its words. `tag`, `takeaway`, and `source` add the status tag, the so-what bar, and the footnote. The exhibit renders as HTML. On a narrow screen it stacks to one column. In a deck it keeps its composition: the fitter tries a few layout widths and keeps the one that fills the stage, and the tag moves to the slide header.
+
+  The skin gets the navy emphasis panel (`--emph`, `--on-emph`, `--on-emph-soft`), the small-caps panel label (`--label`), and a system serif (`--font-serif`) for slide action titles. Slide titles now scale with the slide.
+
+  `check` validates an exhibit's panels: one content per panel, each `cat` names a legend entry, spans stay in the grid, and a nested block passes its own schema. New lints: `W_LAYOUT_REPEAT` warns when two exhibits in a row, or three in one doc, have the same composition. `W_ORPHAN_NODE` and `W_EMPTY_GROUP` cover an unused legend entry, an arrow with nothing on one side, a one-item bracket, and a grid wider than its panels.
+
+  `chart` validates its fields per `kind`. A kind given data in a field it does not read (a `kind: bar` with `items`) is an error that names the fields the kind reads. A kind with nothing to draw is also an error. Before, both cases rendered an empty chart and passed `check`.
+
+  A `pyramid` on a phone draws its levels as HTML bands at full text size. Before, its descriptions shrank to about 6 px.
+
+  The skill gets `reference/layouts.md`: the exhibit primitives, 17 patterns mapped to reader questions, and the rules for varying the composition from slide to slide. `SKILL.md` and `decks.md` route one-screen summaries and consulting slides to it. The showcase, `chiltepin demo`, and `docs/examples/exhibits.md` show exhibits.
+
+  Studio's left rail resizes and hides. Drag its right edge to set the width (180–420 px; a drag past the left edge hides it, a double-click resets it), or hide it to the icon strip with the sidebar button or ⌘\. Studio remembers the width and the hidden state.
+
+- 45cf611: Three slide shapes on existing blocks.
+
+  `gantt` draws a consulting schedule. A row `{ label, group: true }` heads a workstream. A `legend` declares bar categories and a task names one with `cat`, with the exhibit's words (`hue`, `style: tint | bar | outline | dashed | dark`). `bands` shade a period range across every row (a freeze), `milestones` flag a date with a line and a label, `now` draws today's line and pill, and a task `note` sits after its bar. Band labels, flags, and the pill sit in lanes under the period heads, so they never print over each other. The label gutter now widens (up to its cap) to keep every task label on one line, so one long label no longer makes every row taller; otherwise a gantt without the new fields draws as before.
+
+  `table`: `highlight` on a column now paints a tinted band down the whole column, with its head in the label colour (new token `--label-tint`), instead of the accent. A highlighted cell keeps the accent and now shows inside a highlighted column.
+
+  `figure`: `callouts` put numbered badges on the image, at `x` and `y` in percent, and a key beside the image explains each number (`key: below` puts it under). On a narrow card the key moves under the image; on a slide the figure takes the stage width.
+
+  `check` refuses a group row with a bar, a `cat` with no legend entry, a `cat` on a `done` or `milestone` task, a band, flag, or `now` past the last period, a callout off the image, and `key` without callouts. `W_DENSE_BLOCK` warns past eight callouts. The skill documents the three shapes (`layouts.md` patterns 11, 14, and a new 18).
+
+- 45cf611: A doc takes its outline from the request and its facts. Whole-document templates are removed everywhere, because an agent or an author filled in another system's sections.
+
+  **Breaking.** `chiltepin-core` no longer exports `DOC_TEMPLATES`, `DOC_TEMPLATE_INFO`, `isDocTemplate`, the type `DocTemplateInfo`, or `lintTemplateEcho`. `check` no longer reports `W_TEMPLATE_ECHO` (new in 0.26.0): with no template to copy from, the lint has nothing to find. `chiltepin new adr` (and `runbook`, `design-doc`, `deck`, and the other 14 names) now exits 2 with "Unknown block type". `chiltepin new <type>` still scaffolds one block, and the bare command lists or picks blocks by family. An `audit --json` recommendation has no `template` field. Studio ignores a `?template=<name>` link and opens the library.
+
+  The skill:
+  - `reference/recipes.md` and `reference/derivations/` are deleted. `reference/outline.md` replaces them: what the request fixes and what the author decides, five moves from the request to an outline, rules for the order of sections (answer, proof, detail, next; whole before part; define before use; normal path before failure), rules for where each thing sits on the page, the order to write nodes, actors, and rows in (the renderer reads it), how to improve on the request without inventing facts, and endings by what the reader does next.
+  - `SKILL.md` step 1 reads the request for what it fixes (scope, named sections, order, nouns, size) before it reads it for facts. Step 2 builds the outline from the reader's questions and never adds a section because a kind of doc usually has one. Step 6 checks that each section the request names is there, in its order. The hand-off says what was added and what was cut.
+  - `intake.md` asks for the facts each reader question needs, in one table, in place of a checklist per kind of doc. `writing.md` bans slot headings ("Context", "Overview", "Consequences") and makes `meta.tag` a label that never sets the outline. The eight steps in `system-design.md` are the order of reasoning, not the sections of the doc.
+  - The single-file `chiltepin skill` now holds every reference file.
+  - A blind eval of the new text (11 cases, old skill against new, one build) found five faults, and the skill now has a rule for each. A one-diagram request gets `meta` and that one block, with no heading and no prose. A section the request names keeps its name, and the claim follows it. A number in the opening or in a heading equals the number in the block under it. Open decisions go in a table with an owner column, never in a `faq`, which hides its answers. An "(assumed)" mark goes in a `note`, never in a diagram label or a heading. The doc never mentions "the request" or "the thread".
+
+  Studio: "+ New doc" is one field, the name. The dialog checks the name while it is open — a character a file name cannot hold, or a doc that exists (case ignored) — and shows the reason under the field. It stays open when the write fails, so the typed name is never lost. The OpenAPI import dialog uses the same check. A new doc's title is quoted, so a doc named `2026`, `1.0`, or `null` gets a title and no schema error.
+
+- 45cf611: A review of all four packages found 66 defects, each reproduced before its fix. Every fix has a regression test.
+
+  **Security**
+  - A Markdown link or image target is escaped for its attribute, and the scheme test reads the URL as a browser does. `[x](<foo" onmouseover="…">)`, `&#106;avascript:`, and a tab inside `javascript:` no longer reach the page. This matters most for a Studio share link.
+  - The renderer does not draw a block whose data holds a value of the wrong type (a string where the schema says an enum or a number). Such a value reached an HTML attribute as typed. The block shows a one-line error box that names the field. A draft with an unknown key, a missing field, or a list that is too long still draws.
+  - `chiltepin studio` answers only when the `Host` header is `localhost`, a `.localhost` name, or an IP address. A write must come from the studio's own origin and must be `application/json`. A symlink inside the docs folder no longer lets the API read or write outside it.
+  - `chiltepin serve` listens on 127.0.0.1 only.
+
+  **`check` no longer reports a pass it did not earn**
+  - `chiltepin check docs` (a folder) checks every `.md` file below it. It checked 0 files and exited 0.
+  - A path with parentheses or brackets (`docs/api (v2).md`) is that file, not a glob. An argument that matches no file exits 2.
+  - A plain code fence (` ```ts `, ` ```sql `, ` ```yaml `) no longer warns `W_SUSPECT_BLOCK` with "Did you mean `c4`?". A real near miss (`sequnce`, `flwo`) still warns.
+  - A `{ … }` line inside a `code: |` or `body: >` scalar is no longer rewritten before the parse.
+  - A typed fence shown as an example inside a longer or tilde fence is prose. It was validated, and its `id` collided with the real block.
+  - A link in a table cell or in exhibit text is checked (`E_DANGLING_LINK`).
+  - `W_DUP_EDGE` reads `step` and `kind`, so two numbered steps on one hop, or a solid and a dashed edge, are not a duplicate. `W_ERROR_INTO_SUCCESS` is silent for an end that reads as a failure.
+  - New `E_PAGE_COLLISION`: `docs/index.md` and the site index, or `foo.slides.md` and the deck of `foo.md`, need one output page. `check` reports it; `build` leaves the later doc out and exits 1. The doc replaced the other page in silence.
+  - A `gantt` task outside its `periods`, and exhibit side notes that span more rows than the matrix has, are `E_SCHEMA`.
+  - A nested `block.type` such as `constructor` is an `E_SCHEMA` "Unknown block type". It made `check` throw.
+
+  **Rendering**
+  - In a deck, the second `sequence`, `uml`, `felogic`, `usecase`, or `block` with paths keeps its arrowheads. Every fixed-id marker now lives in the shared defs.
+  - A `chart` with `kind: waterfall` and no `unit` prints no "ms". The old ` ```waterfall ` fence keeps it.
+  - A chart prints a value under 0.005 with its digits, not "0". A chart with more values than labels draws all of them.
+  - A `gantt` span under 1 draws to scale. A bar past either end stops inside the plot with a chevron. Flags that share a date no longer print on top of each other. A lone category gets its legend.
+  - A deck with no headings shows each block's `lede` and the exhibit `tag`. A code slide of 17 lines or more splits into two columns.
+  - An exhibit keeps a side note past the last row, and `layout: grid` honours a `cols` list.
+  - A cell or id spelled `constructor`, an empty id, all-zero `percentiles`, and a `uml` with no classes no longer break the page.
+
+  **CLI**
+  - `chiltepin html notes.markdown` (any input that does not end in `.md`) wrote the HTML over the source. The export now takes the extension at the end and never replaces its input.
+  - A file with a UTF-8 byte order mark renders the same in `html`, `pdf`, `review`, `shots`, and Studio as it does in `check` and `build`.
+  - A PDF, a preview, `review`, and `shots` show local images. A `%20` in an image path finds its file.
+  - `init` does not write a second config beside an existing `chiltepin.config.yml`, and it puts the starter docs in the configured docs folder.
+  - `serve` and `studio` read the config again when it changes. Studio's built site follows a save at once, and it starts when the docs folder is created later.
+  - `E_RENDER` names the block that failed, not an empty block before it.
+  - A subcommand refuses extra arguments. `chiltepin sync` with no subcommand exits 1.
+  - The first-run Chromium download prints to stderr, so `--json` output stays JSON.
+
+  **Studio: no lost work**
+  - Switching docs, creating a doc, or importing one saves the open doc first. With autosave off, the review dialog opens, and Apply saves and then goes. A click on the doc that is already open no longer reloads it over unsaved edits. The browser asks before it closes a tab with unsaved work.
+  - A file that left the disk raises a banner with "Close doc" and "Recreate file". The app went blank.
+  - A change on disk that arrives while a paragraph is open for edit waits until the edit ends. The draft was written over another paragraph.
+  - Undo history restarts when the doc reloads from disk, so ⌘Z cannot erase another writer's change. Undo back to the saved text reads as saved.
+  - A field edit in the Edit Sheet on a terse item (`Auth --> App: 200 ok`) keeps the line terse and valid. It wrote a second key under the item, and Done saved the broken block.
+  - Enter in a table grid keeps the cell just typed. Add row, remove row, a reorder, and a delete keep every other item's line and comment.
+  - A delete from the keyboard, the hover x, the editor, or a pen scribble also removes the edges, messages, and relations that name the item, and is refused below the schema minimum.
+
+  **Studio: the keyboard and the canvas**
+  - Toolbar buttons work on a paragraph. "Move down" on a block between two paragraphs lands one slot down. A dropped file lands at the gap under the pointer.
+  - Esc closes one layer per press. Enter in the delete popover activates the focused button, and ⌫ typed in a field no longer confirms the delete. Option+arrow in a text field moves the caret, not the part.
+  - The Edit Sheet follows its block when the block moves, and closes when the block is deleted.
+  - The context menu takes keyboard focus. The block library's Enter and Tab work with a block selected. The micro-editor on a node opens on its name.
+  - A column header moves its whole column in `matrix`, `heatmap`, `journey`, `statustable`, and `storymap`. A single cell of an aligned row cannot be deleted or swapped on its own.
+  - A drop in a wrapped list (`team`, `stats`) lands where the indicator shows. A new node never lands on an occupied cell.
+  - A sequence message in the form has no Simple/Detailed toggle, and "+ Add message" adds a real message. A colour field accepts hue names, and the colour well writes nothing until a colour is picked.
+  - "+ New doc" and the OpenAPI import are real modals. They drew inside the Edit Sheet's docked column, cut off at the right edge. A new doc opens on the canvas.
+  - After the event stream reconnects, the open doc is read again. At 820 px and below, the status text shows while a doc is unsaved, saving, or in conflict.
+
+  **A string field keeps the spelling of a number**
+  - `id: 01` is the id `01`, `tech: 3.10` is `3.10`, `version: 1.0` is `1.0`, and `label: True` is `True`. YAML read each as a number or a boolean, and the string field took `1`, `3.1`, `1`, and `true`. A node `id: 01` then did not match the terse edge `01 -> 02`, and both nodes warned `W_ORPHAN_NODE`. A terse label after a colon (`a -> b: 2.0`) keeps its spelling too.
+  - A number field and a field that takes a string or a number (a table cell, a `stats` value) read the number as before. Quote a table cell to keep its text.
+  - An edit keeps the spelling of every number it does not touch. Studio wrote `id: 01` back as `id: 1`, and `1e3` as `1e+3`, on any edit to the block.
+  - **Breaking type change.** `meta.version` is a string (it was a string or a number), so the cover prints `1.0` as written. `parseBlockBody` also returns `sourceAt`, a lookup of how the body spelled a scalar; `normalizeBlockData` and `canonicalTerseItem` take it as an optional last argument.
+
+  **Core**
+  - `sync sql`: a column named `key`, `index`, `period`, `like`, or `check` is a column; `text[]` keeps its brackets; a foreign key between two schemas names the right entity.
+  - `sync openapi`: accepts `$ref` parameters and OpenAPI 3.1 type lists, and quotes a property name such as `@type`.
+  - `sync csv`: a cell such as `1.10`, `2.0`, or an id past 2^53 stays text.
+  - An `okr` key result `· 1%` is 1%, not 100%. A label such as `"A" or "B"` keeps its quotes.
+  - `moveSegment` puts a block where the caller asked when the block sits between two paragraphs. `deleteYamlPath` on a missing path returns the body unchanged. The edit ops drop a leading byte order mark.
+
+### Patch Changes
+
+- Updated dependencies [45cf611]
+- Updated dependencies [45cf611]
+- Updated dependencies [45cf611]
+- Updated dependencies [45cf611]
+  - chiltepin-core@0.27.0
+  - chiltepin-render@0.36.0
+  - chiltepin-studio@0.17.0
+
 ## 0.48.0
 
 ### Minor Changes
